@@ -188,10 +188,6 @@ fun SensorScreen(
         containerColor = sageGreen,
         topBar = {
             TopBar(
-                onSettingsClick = onSettingsClick,
-                onLogoutClick = onLogoutClick,
-                onBackClick = onBackClick,
-                onProfileClick = onProfileClick
             )
         }
     ) { innerPadding ->

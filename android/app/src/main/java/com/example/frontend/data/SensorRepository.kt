@@ -108,7 +108,9 @@ class SensorRepository(
             temperatureC = doubleField(document, "temperature_c"),
             humidityPct = doubleField(document, "humidity_pct"),
 
-            recordedAt = document.getTimestamp("timestamp")?.toDate()
+            recordedAt = document.getTimestamp("timestamp")?.toDate(),
+
+            displayName = document.getString("display_name") ?: ""
         )
     }
 
@@ -151,6 +153,24 @@ class SensorRepository(
                         ?: document.getTimestamp("created_at")
                     )?.toDate()
         )
+    }
+
+    // Update the user-defined name of a sensor
+    fun renameSensor(
+        sensorId: String,
+        newName: String,
+        onSuccess: () -> Unit = {},
+        onError: (Exception) -> Unit = {}
+    ) {
+        firestore.collection(SENSORS_COLLECTION)
+            .document(sensorId)
+            .update("display_name", newName.trim())
+            .addOnSuccessListener {
+                onSuccess()
+            }
+            .addOnFailureListener { exception ->
+                onError(exception)
+            }
     }
 
     // Safely retrieve numeric Firestore fields

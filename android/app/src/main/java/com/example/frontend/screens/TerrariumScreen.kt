@@ -21,7 +21,6 @@ import com.example.frontend.data.TerrariumRepository
 import com.example.frontend.ui.theme.sageGreen
 import com.example.frontend.ui.theme.FrontendTheme
 import androidx.compose.material3.OutlinedButton
-
 import com.example.frontend.data.ControlRepository
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
@@ -38,6 +37,7 @@ fun TerrariumScreen(
     onLivestreamClick: () -> Unit = {},
     onProfileClick: () -> Unit = {},
     onSensorClick: (String) -> Unit = {}
+
 ) {
     var sensors by remember {
         mutableStateOf<List<SensorReading>>(emptyList())
@@ -195,10 +195,6 @@ fun TerrariumScreen(
         containerColor = sageGreen,
         topBar = {
             TopBar(
-                onSettingsClick = onSettingsClick,
-                onLogoutClick = onLogoutClick,
-                onBackClick = onBackClick,
-                onProfileClick = onProfileClick
             )
         },
         bottomBar = {
@@ -341,8 +337,6 @@ fun TerrariumScreen(
                         )
                     }
                 )
-
-
 
             }
 

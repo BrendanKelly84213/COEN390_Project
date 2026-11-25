@@ -2,91 +2,142 @@
 package com.example.frontend.navigation
 
 import android.net.Uri
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
-
+import com.example.frontend.components.BottomBar
 import com.example.frontend.screens.DashboardScreen
 import com.example.frontend.screens.TerrariumScreen
 import com.example.frontend.screens.SensorScreen
 import com.example.frontend.screens.ProfileScreen
-
+import com.example.frontend.screens.SetupScreen
+import com.example.frontend.screens.SettingsScreen
 @Composable
 fun AppNavigation() {
 
     val navController = rememberNavController()
 
-    NavHost(
-        navController = navController,
-        startDestination = "dashboard"
-    ) {
+    val backStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = backStackEntry?.destination?.route
 
-        // Dashboard Screen
-        composable("dashboard") {
-            DashboardScreen(
-                onTerrariumClick = { terrariumId ->
-                    navController.navigate(
-                        "terrarium/${Uri.encode(terrariumId)}"
-                    )
+    Scaffold(
+        bottomBar = {
+            BottomBar(
+                currentRoute = currentRoute,
+
+                onHomeClick = {
+                    navController.navigate("dashboard") {
+                        popUpTo("dashboard") {
+                            inclusive = false
+                        }
+                        launchSingleTop = true
+                    }
                 },
-                onProfileClick = {
-                    navController.navigate("profile")
+
+                onSetupClick = {
+                    navController.navigate("setup") {
+                        launchSingleTop = true
+                    }
+                },
+
+                onSettingsClick = {
+                    navController.navigate("settings") {
+                        launchSingleTop = true
+                    }
                 }
+
             )
         }
+    ) { innerPadding ->
 
-        // Terrarium Screen
-        composable("terrarium/{terrariumId}") { backStackEntry ->
+        NavHost(
+            navController = navController,
+            startDestination = "dashboard",
+            modifier = androidx.compose.ui.Modifier.padding(innerPadding)
+        ) {
 
-            val terrariumId =
-                backStackEntry.arguments?.getString("terrariumId") ?: ""
+            composable("dashboard") {
+                DashboardScreen(
+                    onTerrariumClick = { terrariumId ->
+                        navController.navigate(
+                            "terrarium/${Uri.encode(terrariumId)}"
+                        )
+                    },
+                    onProfileClick = {
+                        navController.navigate("profile")
+                    }
+                )
+            }
 
-            TerrariumScreen(
-                terrariumId = terrariumId,
+            composable("terrarium/{terrariumId}") { backStackEntry ->
 
-                onBackClick = {
-                    navController.popBackStack()
-                },
+                val terrariumId =
+                    backStackEntry.arguments?.getString("terrariumId") ?: ""
 
-                onSensorClick = { sensorId ->
-                    navController.navigate(
-                        "sensor/${Uri.encode(sensorId)}"
-                    )
-                },
+                TerrariumScreen(
+                    terrariumId = terrariumId,
+                    onBackClick = {
+                        navController.popBackStack()
+                    },
+                    onSensorClick = { sensorId ->
+                        navController.navigate(
+                            "sensor/${Uri.encode(sensorId)}"
+                        )
+                    },
+                    onProfileClick = {
+                        navController.navigate("profile")
+                    }
+                )
+            }
 
-                onProfileClick = {
-                    navController.navigate("profile")
-                }
-            )
-        }
+            composable("sensor/{sensorId}") { backStackEntry ->
 
-        // Sensor Screen
-        composable("sensor/{sensorId}") { backStackEntry ->
+                val sensorId =
+                    backStackEntry.arguments?.getString("sensorId") ?: ""
 
-            val sensorId =
-                backStackEntry.arguments?.getString("sensorId") ?: ""
+                SensorScreen(
+                    sensorId = sensorId,
+                    onBackClick = {
+                        navController.popBackStack()
+                    },
+                    onProfileClick = {
+                        navController.navigate("profile")
+                    }
+                )
+            }
 
-            SensorScreen(
-                sensorId = sensorId,
+            composable("profile") {
+                ProfileScreen(
+                    onBackClick = {
+                        navController.popBackStack()
+                    }
+                )
+            }
+            composable("setup") {
+                SetupScreen(
+                    onSensorClick = { sensorId ->
+                        navController.navigate("sensor/$sensorId")
+                    }
+                )
+            }
 
-                onBackClick = {
-                    navController.popBackStack()
-                },
-
-                onProfileClick = {
-                    navController.navigate("profile")
-                }
-            )
-        }
-
-        // Profile Screen
-        composable("profile") {
-            ProfileScreen(
-                onBackClick = {
-                    navController.popBackStack()
-                }
-            )
+            composable("settings") {
+                SettingsScreen(
+                    onLogoutClick = {
+                        // Connect Firebase sign-out here.
+                        navController.navigate("login") {
+                            popUpTo(0) {
+                                inclusive = true
+                            }
+                        }
+                    }
+                )
+            }
         }
     }
 }

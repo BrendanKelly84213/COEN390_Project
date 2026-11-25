@@ -1,21 +1,20 @@
 
 package com.example.frontend.components
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Thermostat
+import androidx.compose.material.icons.filled.WaterDrop
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
-
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.foundation.layout.*
 
 import com.example.frontend.data.SensorReading
 import com.example.frontend.ui.theme.sageGreen
@@ -26,8 +25,17 @@ fun TerrariumCard(
     readings: List<SensorReading>,
     modifier: Modifier = Modifier,
     onClick: () -> Unit = {},
-    onDeleteClick: () -> Unit = {}
+    onDeleteClick: () -> Unit = {},
+    onRenameSensor: (String, String) -> Unit = { _, _ -> }
 ) {
+    var sensorToRename by remember {
+        mutableStateOf<SensorReading?>(null)
+    }
+
+    var editedName by remember {
+        mutableStateOf("")
+    }
+
     Card(
         modifier = modifier,
         onClick = onClick,
@@ -69,8 +77,7 @@ fun TerrariumCard(
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(110.dp)
-                    .clickable {  },
+                    .height(110.dp),
                 shape = RoundedCornerShape(12.dp),
                 colors = CardDefaults.cardColors(
                     containerColor = Color(0xFF2E5939)
@@ -98,7 +105,7 @@ fun TerrariumCard(
                 }
             }
 
-            // Sensor readings or empty state
+            // Individual sensor cards
             if (readings.isEmpty()) {
                 Text(
                     text = "No sensors connected yet.",
@@ -107,27 +114,146 @@ fun TerrariumCard(
                     modifier = Modifier.padding(vertical = 8.dp)
                 )
             } else {
-                readings.forEach { sensor ->
-                    HorizontalDivider()
+                HorizontalDivider()
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            sensor.id,
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(16.dp)
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    maxItemsInEachRow = 2
+                ) {
+                    readings.forEach { sensor ->
+                        Card(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = Color.White
+                            )
                         ) {
-                            Text("%.1f°C".format(sensor.temperatureC))
-                            Text("%.1f%%".format(sensor.humidityPct))
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+
+                                // Sensor name and edit button
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = sensor.displayName
+                                            .ifBlank { sensor.id },
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = Color(0xFF2E5939),
+                                        modifier = Modifier.weight(1f)
+                                    )
+
+                                    IconButton(
+                                        onClick = {
+                                            sensorToRename = sensor
+                                            editedName = sensor.displayName
+                                        },
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Edit,
+                                            contentDescription = "Rename sensor",
+                                            tint = Color(0xFF2E5939),
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+
+                                // Temperature
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Thermostat,
+                                        contentDescription = "Temperature",
+                                        tint = Color(0xFFD97706)
+                                    )
+
+                                    Text(
+                                        text = "%.1f°C".format(sensor.temperatureC),
+                                        style = MaterialTheme.typography.bodyMedium
+                                    )
+                                }
+
+                                // Humidity
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.WaterDrop,
+                                        contentDescription = "Humidity",
+                                        tint = Color(0xFF0284C7)
+                                    )
+
+                                    Text(
+                                        text = "%.1f%%".format(sensor.humidityPct),
+                                        style = MaterialTheme.typography.bodyMedium
+                                    )
+                                }
+                            }
                         }
                     }
                 }
             }
         }
+    }
+
+    // Rename sensor dialog
+    sensorToRename?.let { sensor ->
+        AlertDialog(
+            onDismissRequest = {
+                sensorToRename = null
+            },
+            title = {
+                Text("Rename Sensor")
+            },
+            text = {
+                Column {
+                    Text(
+                        text = "Enter a name for ${sensor.id}",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    OutlinedTextField(
+                        value = editedName,
+                        onValueChange = { editedName = it },
+                        label = { Text("Sensor name") },
+                        placeholder = { Text("e.g. Heatpad, Left Side") },
+                        singleLine = true
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onRenameSensor(sensor.id, editedName.trim())
+                        sensorToRename = null
+                    },
+                    enabled = editedName.isNotBlank()
+                ) {
+                    Text("Save")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        sensorToRename = null
+                    }
+                ) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 }
