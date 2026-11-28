@@ -5,154 +5,326 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.Query
 
-/**
- * Reads the Firestore documents written by the Raspberry Pi backend.
- *
- * The Pi writes `sensors/{sensorId}` (latest reading),
- * `sensors/{sensorId}/measurements/{id}` (history), and `alerts/{id}` (threshold
- * violations). The Android client is read-only; Firestore security rules should
- * deny writes from the app.
- */
-class SensorRepository private constructor(
-    private val firestore: FirebaseFirestore,
+data class SensorThresholds(
+    val minTemperature: Double,
+    val maxTemperature: Double,
+    val minHumidity: Double,
+    val maxHumidity: Double
+)
+
+class SensorRepository(
+    private val firestore: FirebaseFirestore = FirebaseFirestore.getInstance()
 ) {
-    /**
-     * Emits the latest reading for every sensor whenever Firestore changes.
-     */
+
+    // Listen for the latest sensor readings
     fun listenToLatest(
         onUpdate: (List<SensorReading>) -> Unit,
-        onError: (Exception) -> Unit,
-    ): ListenerRegistration =
-        firestore.collection(SENSORS_COLLECTION)
+        onError: (Exception) -> Unit
+    ): ListenerRegistration {
+
+        return firestore.collection(SENSORS_COLLECTION)
             .addSnapshotListener { snapshot, error ->
+
                 if (error != null) {
                     onError(error)
                     return@addSnapshotListener
                 }
 
                 val readings = snapshot?.documents
-                    .orEmpty()
-                    .mapNotNull { it.toSensorReading() }
-                    .sortedBy { it.id }
+                    ?.mapNotNull { toSensorReading(it) }
+                    ?: emptyList()
 
                 onUpdate(readings)
             }
+    }
 
-    /**
-     * Emits the newest [limit] measurements for one sensor, newest first.
-     */
+    // Listen for historical measurements from a specific sensor
     fun listenToHistory(
         sensorId: String,
-        limit: Long = DEFAULT_HISTORY_LIMIT,
         onUpdate: (List<Measurement>) -> Unit,
-        onError: (Exception) -> Unit,
-    ): ListenerRegistration =
-        firestore.collection(SENSORS_COLLECTION)
+        onError: (Exception) -> Unit
+    ): ListenerRegistration {
+
+        return firestore.collection(SENSORS_COLLECTION)
             .document(sensorId)
             .collection(MEASUREMENTS_SUBCOLLECTION)
             .orderBy("timestamp", Query.Direction.DESCENDING)
-            .limit(limit)
+            .limit(DEFAULT_HISTORY_LIMIT)
             .addSnapshotListener { snapshot, error ->
+
                 if (error != null) {
                     onError(error)
                     return@addSnapshotListener
                 }
 
                 val measurements = snapshot?.documents
-                    .orEmpty()
-                    .mapNotNull { it.toMeasurement() }
+                    ?.mapNotNull { toMeasurement(it) }
+                    ?: emptyList()
 
                 onUpdate(measurements)
             }
+    }
 
-    /**
-     * Emits the newest [limit] alerts, newest first.
-     */
+    // Listen for alerts
     fun listenToAlerts(
-        limit: Long = DEFAULT_ALERT_LIMIT,
         onUpdate: (List<SensorAlert>) -> Unit,
-        onError: (Exception) -> Unit,
-    ): ListenerRegistration =
-        firestore.collection(ALERTS_COLLECTION)
+        onError: (Exception) -> Unit
+    ): ListenerRegistration {
+
+        return firestore.collection(ALERTS_COLLECTION)
             .orderBy("timestamp", Query.Direction.DESCENDING)
-            .limit(limit)
+            .limit(DEFAULT_ALERT_LIMIT)
             .addSnapshotListener { snapshot, error ->
+
                 if (error != null) {
                     onError(error)
                     return@addSnapshotListener
                 }
 
                 val alerts = snapshot?.documents
-                    .orEmpty()
-                    .mapNotNull { it.toSensorAlert() }
+                    ?.mapNotNull { toSensorAlert(it) }
+                    ?: emptyList()
 
                 onUpdate(alerts)
             }
+    }
 
-    private fun DocumentSnapshot.toSensorReading(): SensorReading? {
-        val temperature = doubleField("temperature_c") ?: return null
-        val humidity = doubleField("humidity_pct") ?: return null
-        val documentId = id
+
+    private fun toSensorReading(
+        document: DocumentSnapshot
+    ): SensorReading? {
 
         return SensorReading(
-            id = getString("id") ?: documentId,
-            busNum = (get("bus_num") as? Number)?.toInt() ?: 0,
-            address = getString("address") ?: "unknown",
-            temperatureC = temperature,
-            humidityPct = humidity,
-            recordedAt = (getTimestamp("timestamp") ?: getTimestamp("updated_at"))?.toDate(),
+            id = document.id,
+
+            // Empty string means the sensor is not assigned
+            // to any terrarium yet.
+            terrariumId = document.getString("terrarium_id") ?: "",
+
+            busNum = document.getLong("bus_num")?.toInt() ?: 1,
+            address = document.getString("address") ?: "Unknown",
+
+            // These default to 0.0 until the sensor sends readings.
+            temperatureC = doubleField(document, "temperature_c"),
+            humidityPct = doubleField(document, "humidity_pct"),
+
+            recordedAt = document.getTimestamp("timestamp")?.toDate(),
+
+            displayName = document.getString("display_name") ?: ""
         )
     }
 
-    private fun DocumentSnapshot.toMeasurement(): Measurement? {
-        val temperature = doubleField("temperature_c") ?: return null
-        val humidity = doubleField("humidity_pct") ?: return null
+
+    // Convert a Firestore measurement document into Measurement
+    private fun toMeasurement(
+        document: DocumentSnapshot
+    ): Measurement {
 
         return Measurement(
-            id = id,
-            temperatureC = temperature,
-            humidityPct = humidity,
-            recordedAt = (getTimestamp("timestamp") ?: getTimestamp("uploaded_at"))?.toDate(),
+            id = document.id,
+            temperatureC = doubleField(document, "temperature_c"),
+            humidityPct = doubleField(document, "humidity_pct"),
+            recordedAt = document.getTimestamp("timestamp")?.toDate()
         )
     }
 
-    private fun DocumentSnapshot.toSensorAlert(): SensorAlert? {
-        val type = getString("type") ?: return null
-        val condition = getString("condition") ?: return null
-        val value = doubleField("value") ?: return null
-        val threshold = doubleField("threshold") ?: return null
+    // Convert a Firestore alert document into SensorAlert
+    private fun toSensorAlert(
+        document: DocumentSnapshot
+    ): SensorAlert? {
+
+        val type = document.getString("type") ?: return null
+        val condition = document.getString("condition") ?: return null
+
+        val value = document.getDouble("value") ?: return null
+        val threshold = document.getDouble("threshold") ?: return null
 
         return SensorAlert(
-            id = id,
-            sensorId = getString("sensor_id") ?: "unknown",
+            id = document.id,
+            sensorId = document.getString("sensor_id") ?: "unknown",
             type = type,
             condition = condition,
             value = value,
             threshold = threshold,
-            unit = getString("unit").orEmpty(),
-            message = getString("message").orEmpty(),
-            recordedAt = (getTimestamp("timestamp") ?: getTimestamp("created_at"))?.toDate(),
+            unit = document.getString("unit") ?: "",
+            message = document.getString("message") ?: "",
+            recordedAt = (
+                    document.getTimestamp("timestamp")
+                        ?: document.getTimestamp("created_at")
+                    )?.toDate()
         )
     }
 
-    private fun DocumentSnapshot.doubleField(name: String): Double? =
-        when (val value = get(name)) {
-            is Number -> value.toDouble()
-            else -> null
+    // Update the user-defined name of a sensor
+    fun renameSensor(
+        sensorId: String,
+        newName: String,
+        onSuccess: () -> Unit = {},
+        onError: (Exception) -> Unit = {}
+    ) {
+        firestore.collection(SENSORS_COLLECTION)
+            .document(sensorId)
+            .update("display_name", newName.trim())
+            .addOnSuccessListener {
+                onSuccess()
+            }
+            .addOnFailureListener { exception ->
+                onError(exception)
+            }
+    }
+
+    // Safely retrieve numeric Firestore fields
+    private fun doubleField(
+        document: DocumentSnapshot,
+        field: String
+    ): Double {
+
+        return document.getDouble(field)
+            ?: document.getLong(field)?.toDouble()
+            ?: 0.0
+    }
+
+    // Assign selected sensors to a terrarium
+    fun assignSensorsToTerrarium(
+        sensorIds: List<String>,
+        terrariumId: String,
+        onSuccess: () -> Unit,
+        onError: (Exception) -> Unit
+    ) {
+        val batch = firestore.batch()
+
+        sensorIds.forEach { sensorId ->
+
+            val sensorReference = firestore
+                .collection(SENSORS_COLLECTION)
+                .document(sensorId)
+
+            batch.update(
+                sensorReference,
+                "terrarium_id",
+                terrariumId
+            )
         }
 
+        batch.commit()
+            .addOnSuccessListener {
+                onSuccess()
+            }
+            .addOnFailureListener { exception ->
+                onError(exception)
+            }
+    }
+
+    // Remove a sensor from its assigned terrarium
+    fun removeSensorFromTerrarium(
+        sensorId: String,
+        onSuccess: () -> Unit,
+        onError: (Exception) -> Unit
+    ) {
+        firestore.collection(SENSORS_COLLECTION)
+            .document(sensorId)
+            .update("terrarium_id", "")
+            .addOnSuccessListener {
+                onSuccess()
+            }
+            .addOnFailureListener { exception ->
+                onError(exception)
+            }
+    }
+
+
+    // Save threshold settings for a sensor
+    fun saveSensorSettings(
+        sensorId: String,
+        settings: SensorThresholds,
+        onSuccess: () -> Unit = {},
+        onError: (Exception) -> Unit = {}
+    ) {
+        val updates = mapOf(
+            "settings.minTemperature" to settings.minTemperature,
+            "settings.maxTemperature" to settings.maxTemperature,
+            "settings.minHumidity" to settings.minHumidity,
+            "settings.maxHumidity" to settings.maxHumidity
+        )
+
+        firestore.collection(SENSORS_COLLECTION)
+            .document(sensorId)
+            .update(updates)
+            .addOnSuccessListener {
+                onSuccess()
+            }
+            .addOnFailureListener { exception ->
+                onError(exception)
+            }
+    }
+
+    // Listen for threshold settings from a specific sensor
+    fun listenToSensorSettings(
+        sensorId: String,
+        onUpdate: (SensorThresholds?) -> Unit,
+        onError: (Exception) -> Unit
+    ): ListenerRegistration {
+
+        return firestore.collection(SENSORS_COLLECTION)
+            .document(sensorId)
+            .addSnapshotListener { snapshot, error ->
+
+                if (error != null) {
+                    onError(error)
+                    return@addSnapshotListener
+                }
+
+                val settings = snapshot?.get("settings") as? Map<*, *>
+
+                if (settings == null) {
+                    onUpdate(null)
+                    return@addSnapshotListener
+                }
+
+                fun getNumber(key: String): Double? {
+                    return (settings[key] as? Number)?.toDouble()
+                }
+
+                val minTemp = getNumber("minTemperature")
+                val maxTemp = getNumber("maxTemperature")
+                val minHum = getNumber("minHumidity")
+                val maxHum = getNumber("maxHumidity")
+
+                if (
+                    minTemp != null &&
+                    maxTemp != null &&
+                    minHum != null &&
+                    maxHum != null
+                ) {
+                    onUpdate(
+                        SensorThresholds(
+                            minTemperature = minTemp,
+                            maxTemperature = maxTemp,
+                            minHumidity = minHum,
+                            maxHumidity = maxHum
+                        )
+                    )
+                } else {
+                    onUpdate(null)
+                }
+            }
+    }
+
+
     companion object {
+
         private const val SENSORS_COLLECTION = "sensors"
         private const val MEASUREMENTS_SUBCOLLECTION = "measurements"
         private const val ALERTS_COLLECTION = "alerts"
-        const val DEFAULT_HISTORY_LIMIT = 20L
-        const val DEFAULT_ALERT_LIMIT = 20L
 
-        /**
-         * Returns null when Firebase is not configured in the app, so the UI can
-         * show setup instructions instead of crashing.
-         */
-        fun create(): SensorRepository? =
-            runCatching { SensorRepository(FirebaseFirestore.getInstance()) }.getOrNull()
+        private const val DEFAULT_HISTORY_LIMIT = 20L
+        private const val DEFAULT_ALERT_LIMIT = 20L
+
+        fun create(): SensorRepository? {
+            return runCatching {
+                SensorRepository()
+            }.getOrNull()
+        }
     }
 }
+
