@@ -75,10 +75,10 @@ class AlertThresholds:
     def from_mapping(cls, data: Mapping[str, Any] | None) -> "AlertThresholds":
         data = data or {}
         return cls(
-            temperature_min_c=_number(data.get("temperature_min_c")),
-            temperature_max_c=_number(data.get("temperature_max_c")),
-            humidity_min_pct=_number(data.get("humidity_min_pct")),
-            humidity_max_pct=_number(data.get("humidity_max_pct")),
+            temperature_min_c=_number(data.get("min_temperature")),
+            temperature_max_c=_number(data.get("max_temperature")),
+            humidity_min_pct=_number(data.get("min_humidity")),
+            humidity_max_pct=_number(data.get("max_humidity")),
             enabled=_boolean(data.get("enabled"), True),
         )
 

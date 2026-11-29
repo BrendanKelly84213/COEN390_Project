@@ -1,3 +1,4 @@
+#Meant to cooordinate backend annd intereact with firestore API
 import asyncio
 import logging
 import os
