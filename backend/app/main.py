@@ -34,6 +34,7 @@ async def poll_loop(app: FastAPI):
 
     sensor_configs = None
 
+
     while True:
         try:
             readings = await asyncio.to_thread(read_all_sensors)
@@ -60,12 +61,17 @@ async def poll_loop(app: FastAPI):
         else:
             firebase = getattr(app.state, "firebase", None)
 
+            # log.warning("Firebase enabled: %s", firebase.enabled if firebase else None)
+            #Testing funcation to check uploading data to firebase
+
             if firebase is not None and firebase.enabled:
                 try:
                     if sensor_configs is None:
                         sensor_configs = await asyncio.to_thread(
                             firebase.get_enabled_sensors
                         )
+                        #print("Firestore sensor configurations:", sensor_configs)
+
 
                     firebase_readings = map_readings_to_firestore_sensors(
                         readings,
@@ -86,12 +92,18 @@ async def poll_loop(app: FastAPI):
                             bundle.timestamp,
                         )
 
+                    #log.warning("Attempting upload of %d sensor readings", len(firebase_readings))
+                    #Testing funcation to check uploading data to firebase
+
                     uploaded = await asyncio.to_thread(
                         firebase.upload_measurements,
                         firebase_readings,
                         bundle.timestamp,
                         alerts,
                     )
+
+                    #log.warning("Firebase measurement upload successful: %s", uploaded)
+                    #Testing funcation to check uploading data to firebase
 
                     if uploaded:
                         if active_keys is not None:
@@ -115,6 +127,7 @@ async def poll_loop(app: FastAPI):
                     log.exception("Unexpected Firebase upload error")
 
         await asyncio.sleep(POLL_INTERVAL_S)
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
