@@ -7,12 +7,13 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
-
+import androidx.compose.ui.Alignment
 
 import com.example.frontend.components.TopBar
 import com.example.frontend.components.TerrariumCard
@@ -58,9 +59,17 @@ fun DashboardScreen(
         TerrariumRepository()
     }
 
-    // Listen to terrariums and sensors from Firestore
+    val sensorRepository = remember {
+        SensorRepository()
+    }
+
+    // ---------------------------------------------------------
+    // FIRESTORE LISTENERS
+    // ---------------------------------------------------------
+
     if (previewSensors == null) {
-        DisposableEffect(Unit) {
+
+        DisposableEffect(terrariumRepository) {
             val terrariumListener =
                 terrariumRepository.listenToTerrariums(
                     onUpdate = { updatedTerrariums ->
@@ -76,42 +85,44 @@ fun DashboardScreen(
             }
         }
 
-        DisposableEffect(Unit) {
-            val repository = SensorRepository.create()
+        DisposableEffect(sensorRepository) {
+            val sensorListener =
+                sensorRepository.listenToLatest(
+                    onUpdate = { readings ->
+                        sensors = readings
 
-            val sensorListener = repository?.listenToLatest(
-                onUpdate = { readings ->
-                    sensors = readings
-
-                    Log.d(
-                        "DashboardScreen",
-                        "Received ${readings.size} sensors"
-                    )
-
-                    readings.forEach { sensor ->
                         Log.d(
                             "DashboardScreen",
-                            "Sensor ${sensor.id}, terrariumId: ${sensor.terrariumId}"
+                            "Received ${readings.size} sensors"
                         )
+
+                        readings.forEach { sensor ->
+                            Log.d(
+                                "DashboardScreen",
+                                "Sensor ${sensor.id}, terrariumId: ${sensor.terrariumId}"
+                            )
+                        }
+                    },
+                    onError = { error ->
+                        Log.e(
+                            "DashboardScreen",
+                            "Sensor listener failed",
+                            error
+                        )
+                        errorMessage = error.message
                     }
-                },
-                onError = { error ->
-                    Log.e(
-                        "DashboardScreen",
-                        "Sensor listener failed",
-                        error
-                    )
-                    errorMessage = error.message
-                }
-            )
+                )
 
             onDispose {
-                sensorListener?.remove()
+                sensorListener.remove()
             }
         }
     }
 
-    // Preview data
+    // ---------------------------------------------------------
+    // DISPLAY DATA
+    // ---------------------------------------------------------
+
     val displayedSensors = previewSensors ?: sensors
 
     val displayedTerrariums = if (previewSensors != null) {
@@ -124,43 +135,14 @@ fun DashboardScreen(
         terrariums
     }
 
+    // ---------------------------------------------------------
+    // DASHBOARD
+    // ---------------------------------------------------------
+
     Scaffold(
         modifier = Modifier.background(lightGreen),
-
         topBar = {
-            TopBar(
-                onSettingsClick = onSettingsClick,
-                onLogoutClick = onLogoutClick,
-                onProfileClick = onProfileClick
-            )
-        },
-
-        bottomBar = {
-            Surface(
-                color = lightGreen,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Button(
-                    onClick = {
-                        terrariumName = ""
-                        errorMessage = null
-                        showCreateDialog = true
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp)
-                        .height(55.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0xFF2E5939),
-                        contentColor = Color.White
-                    )
-                ) {
-                    Text(
-                        text = "+ Create Terrarium",
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                }
-            }
+            TopBar()
         }
     ) { innerPadding ->
 
@@ -169,9 +151,40 @@ fun DashboardScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
                 .padding(16.dp),
-
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+
+            // HEADER
+
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "My Terrariums",
+                        style = MaterialTheme.typography.titleLarge
+                    )
+
+                    TextButton(
+                        onClick = {
+                            terrariumName = ""
+                            errorMessage = null
+                            showCreateDialog = true
+                        },
+                        colors = ButtonDefaults.textButtonColors(
+                            containerColor = Color(0xFF2E5939),
+                            contentColor = Color.White
+                        ),
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Text("+ Add Terrarium")
+                    }
+                }
+            }
+
+            // TERRARIUM LIST
 
             items(
                 items = displayedTerrariums,
@@ -199,8 +212,6 @@ fun DashboardScreen(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-
-                    // Existing terrarium card
                     TerrariumCard(
                         terrariumName = terrarium.name,
                         readings = terrariumSensors,
@@ -210,12 +221,32 @@ fun DashboardScreen(
                         },
                         onDeleteClick = {
                             showDeleteConfirmation = true
+                        },
+                        onRenameSensor = { sensorId, newName ->
+                            sensorRepository.renameSensor(
+                                terrariumId = terrarium.id,
+                                sensorId = sensorId,
+                                newName = newName,
+                                onSuccess = {
+                                    Log.d(
+                                        "Dashboard",
+                                        "Sensor renamed successfully"
+                                    )
+                                },
+                                onError = { exception ->
+                                    Log.e(
+                                        "Dashboard",
+                                        "Failed to rename sensor",
+                                        exception
+                                    )
+                                }
+                            )
                         }
                     )
-
                 }
 
-                // Delete confirmation dialog
+                // DELETE CONFIRMATION DIALOG
+
                 if (showDeleteConfirmation) {
                     AlertDialog(
                         onDismissRequest = {
@@ -279,11 +310,13 @@ fun DashboardScreen(
                     )
                 }
             }
-
         }
     }
 
-    // Create Terrarium dialog
+    // ---------------------------------------------------------
+    // CREATE TERRARIUM DIALOG
+    // ---------------------------------------------------------
+
     if (showCreateDialog) {
         AlertDialog(
             onDismissRequest = {
@@ -291,11 +324,9 @@ fun DashboardScreen(
                     showCreateDialog = false
                 }
             },
-
             title = {
                 Text("Create Terrarium")
             },
-
             text = {
                 Column(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -323,7 +354,6 @@ fun DashboardScreen(
                     }
                 }
             },
-
             confirmButton = {
                 TextButton(
                     enabled = terrariumName.isNotBlank() && !isCreating,
@@ -333,17 +363,15 @@ fun DashboardScreen(
 
                         terrariumRepository.createTerrarium(
                             name = terrariumName.trim(),
-
                             onSuccess = {
                                 isCreating = false
                                 showCreateDialog = false
                                 terrariumName = ""
                             },
-
                             onError = { error ->
                                 isCreating = false
-                                errorMessage =
-                                    error.message ?: "Failed to create terrarium."
+                                errorMessage = error.message
+                                    ?: "Failed to create terrarium."
                             }
                         )
                     }
@@ -358,7 +386,6 @@ fun DashboardScreen(
                     }
                 }
             },
-
             dismissButton = {
                 TextButton(
                     enabled = !isCreating,

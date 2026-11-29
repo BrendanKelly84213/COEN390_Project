@@ -1,70 +1,54 @@
 
 package com.example.frontend.components
 
+import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TopBar(
-    onSettingsClick: () -> Unit,
-    onLogoutClick: () -> Unit,
-    onBackClick: (() -> Unit)? = null,
-    onProfileClick: () -> Unit = {}
+    onBackClick: (() -> Unit)? = null
 ) {
-    var expanded by remember { mutableStateOf(false) }
+    Surface(
+        color = Color(0xFF2E5939),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(56.dp)
+                .padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
 
-    TopAppBar(
-        title = {
-            Text(text = "Monitor")
-        },
-        navigationIcon = {
+            // Only display the back arrow when a callback is provided.
             if (onBackClick != null) {
-                IconButton(onClick = onBackClick) {
-                    Text(
-                        text = "←",
-                        color = Color.White,
-                        style = MaterialTheme.typography.headlineSmall
+                IconButton(
+                    onClick = onBackClick
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.ArrowBack,
+                        contentDescription = "Go back",
+                        tint = Color.White
                     )
                 }
-            }
-        },
-        actions = {
-            TextButton(
-                onClick = { expanded = true },
-                colors = ButtonDefaults.textButtonColors(
-                    contentColor = Color.White
-                )
-            ) {
-                Text("Profile")
+
+                Spacer(modifier = Modifier.width(4.dp))
+            } else {
+                Spacer(modifier = Modifier.width(10.dp))
             }
 
-            DropdownMenu(
-                expanded = expanded,
-                onDismissRequest = { expanded = false }
-            ) {
-                DropdownMenuItem(
-                    text = { Text("My Profile") },
-                    onClick = {
-                        expanded = false
-                        onProfileClick()
-                    }
-                )
-
-                DropdownMenuItem(
-                    text = { Text("Logout") },
-                    onClick = {
-                        expanded = false
-                        onLogoutClick()
-                    }
-                )
-            }
-        },
-        colors = TopAppBarDefaults.topAppBarColors(
-            containerColor = Color(0xFF2E5939),
-            titleContentColor = Color.White,
-            actionIconContentColor = Color.White
-        )
-    )
+            Text(
+                text = "Monitor",
+                style = MaterialTheme.typography.titleLarge,
+                color = Color.White
+            )
+        }
+    }
 }

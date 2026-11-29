@@ -11,6 +11,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.frontend.components.TopBar
 
 private val SettingsGreen = Color(0xFF2E5939)
 private val SettingsCardColor = Color(0xFFF5F7F4)
@@ -27,102 +28,108 @@ fun SettingsScreen(
     var pushNotifications by remember { mutableStateOf(true) }
 
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp)
+        modifier = Modifier.fillMaxSize()
     ) {
+        // Top bar
+        TopBar()
 
-        // Heading
+        // Scrollable settings content
         Column(
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
-            Text(
-                text = "Settings",
-                style = MaterialTheme.typography.headlineMedium,
-                fontWeight = FontWeight.Bold
-            )
 
-            Text(
-                text = "Manage your account and application preferences.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = Color.Gray
-            )
-        }
-
-        // ACCOUNT
-        SettingsSection(title = "Account") {
-
-            SettingsAction(
-                title = "Profile Information",
-                description = "View and manage your account information",
-                buttonText = "Manage"
+            // Heading
+            Column(
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                // Profile management can be connected later.
+                Text(
+                    text = "Settings",
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Bold
+                )
+
+                Text(
+                    text = "Manage your account and application preferences.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color.Gray
+                )
             }
 
-            HorizontalDivider(color = Color.LightGray)
+            // ACCOUNT
+            SettingsSection(title = "Account") {
 
-            SettingsAction(
-                title = "Change Password",
-                description = "Update your account password",
-                buttonText = "Change"
-            ) {
-                showPasswordDialog = true
+                SettingsAction(
+                    title = "Profile Information",
+                    description = "View and manage your account information",
+                    buttonText = "Manage"
+                ) {
+                    // Profile management can be connected later.
+                }
+
+                HorizontalDivider(color = Color.LightGray)
+
+                SettingsAction(
+                    title = "Change Password",
+                    description = "Update your account password",
+                    buttonText = "Change"
+                ) {
+                    showPasswordDialog = true
+                }
+
+                HorizontalDivider(color = Color.LightGray)
+
+                SettingsAction(
+                    title = "Sign Out",
+                    description = "Sign out of your account",
+                    buttonText = "Sign Out"
+                ) {
+                    onLogoutClick()
+                }
             }
 
-            HorizontalDivider(color = Color.LightGray)
+            // ALERTS
+            SettingsSection(title = "Alerts") {
 
-            SettingsAction(
-                title = "Sign Out",
-                description = "Sign out of your account",
-                buttonText = "Sign Out"
-            ) {
-                onLogoutClick()
+                SettingsToggle(
+                    title = "Enable Alerts",
+                    description = "Enable or disable all terrarium alerts",
+                    checked = alertsEnabled,
+                    onCheckedChange = { alertsEnabled = it }
+                )
+
+                HorizontalDivider(color = Color.LightGray)
+
+                SettingsToggle(
+                    title = "Push Notifications",
+                    description = "Receive alerts through device notifications",
+                    checked = pushNotifications,
+                    enabled = alertsEnabled,
+                    onCheckedChange = { pushNotifications = it }
+                )
+
+                HorizontalDivider(color = Color.LightGray)
             }
-        }
 
-        // ALERTS
-        SettingsSection(title = "Alerts") {
+            // GENERAL
+            SettingsSection(title = "General") {
 
-            SettingsToggle(
-                title = "Enable Alerts",
-                description = "Enable or disable all terrarium alerts",
-                checked = alertsEnabled,
-                onCheckedChange = { alertsEnabled = it }
-            )
+                HorizontalDivider(color = Color.LightGray)
 
-            HorizontalDivider(color = Color.LightGray)
-
-            SettingsToggle(
-                title = "Push Notifications",
-                description = "Receive alerts through device notifications",
-                checked = pushNotifications,
-                enabled = alertsEnabled,
-                onCheckedChange = { pushNotifications = it }
-            )
-
-            HorizontalDivider(color = Color.LightGray)
-
-        }
-
-
-        // GENERAL
-        SettingsSection(title = "General") {
-
-            HorizontalDivider(color = Color.LightGray)
-
-            SettingsAction(
-                title = "Application Information",
-                description = "View application version and information",
-                buttonText = "View"
-            ) {
-                // Application information can be added later.
+                SettingsAction(
+                    title = "Application Information",
+                    description = "View application version and information",
+                    buttonText = "View"
+                ) {
+                    // Application information can be added later.
+                }
             }
-        }
 
-        Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(8.dp))
+        }
     }
 
     // CHANGE PASSWORD DIALOG

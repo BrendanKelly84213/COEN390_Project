@@ -1,107 +1,67 @@
-
 package com.example.frontend.screens
 
 import android.util.Log
+import android.widget.NumberPicker
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.tooling.preview.Preview
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.Color
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import com.example.frontend.components.TopBar
+import com.example.frontend.data.AvailableOutlet
+import com.example.frontend.data.AvailableSensor
+import com.example.frontend.data.DeviceRepository
+import com.example.frontend.data.TerrariumDevice
 import com.example.frontend.data.SensorReading
 import com.example.frontend.data.SensorRepository
 import com.example.frontend.data.TerrariumRepository
 import com.example.frontend.ui.theme.sageGreen
-import com.example.frontend.ui.theme.FrontendTheme
-import androidx.compose.material3.OutlinedButton
-
-import com.example.frontend.data.ControlRepository
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import com.google.firebase.firestore.ListenerRegistration
 
 @Composable
 fun TerrariumScreen(
     terrariumId: String,
     onBackClick: () -> Unit = {},
-    onSettingsClick: () -> Unit = {},
-    onLogoutClick: () -> Unit = {},
     onLivestreamClick: () -> Unit = {},
     onProfileClick: () -> Unit = {},
-    onSensorClick: (String) -> Unit = {}
+    onSensorClick: (String, String) -> Unit = { _, _ -> },
+    onAddSensorClick: () -> Unit = {}
 ) {
-    var sensors by remember {
-        mutableStateOf<List<SensorReading>>(emptyList())
-    }
+    var sensors by remember { mutableStateOf<List<SensorReading>>(emptyList()) }
+    var availableSensors by remember { mutableStateOf<List<AvailableSensor>>(emptyList()) }
+    var assignedDevices by remember { mutableStateOf<List<TerrariumDevice>>(emptyList()) }
+    var availableOutlets by remember { mutableStateOf<List<AvailableOutlet>>(emptyList()) }
+    var terrariumName by remember { mutableStateOf("Loading terrarium...") }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
 
-    var terrariumName by remember {
-        mutableStateOf("Loading terrarium...")
-    }
+    var showAddSensorDialog by remember { mutableStateOf(false) }
+    var selectedSensorId by remember { mutableStateOf("") }
+    var isAssigningSensor by remember { mutableStateOf(false) }
 
-    var errorMessage by remember {
-        mutableStateOf<String?>(null)
-    }
+    var showAddDeviceDialog by remember { mutableStateOf(false) }
+    var selectedOutletId by remember { mutableStateOf("") }
+    var isAssigningDevice by remember { mutableStateOf(false) }
 
-    // All sensors retrieved from Firestore
-    var allSensors by remember {
-        mutableStateOf<List<SensorReading>>(emptyList())
-    }
+    val sensorRepository = remember { SensorRepository.create() }
+    val terrariumRepository = remember { TerrariumRepository() }
+    val deviceRepository = remember { DeviceRepository() }
 
-// Controls the Add Sensors dialog
-    var showAddSensorDialog by remember {
-        mutableStateOf(false)
-    }
-
-// Selected sensors in the dialog
-    var selectedSensorIds by remember {
-        mutableStateOf<Set<String>>(emptySet())
-    }
-
-// Assignment status
-    var assignmentMessage by remember {
-        mutableStateOf<String?>(null)
-    }
-
-    var assignmentError by remember {
-        mutableStateOf<String?>(null)
-    }
-
-    // Environmental control states
-    var lightingEnabled by remember {
-        mutableStateOf(false)
-    }
-
-    var heaterEnabled by remember {
-        mutableStateOf(false)
-    }
-
-    var humidifierEnabled by remember {
-        mutableStateOf(false)
-    }
-    var automaticControlEnabled by remember {
-        mutableStateOf(false)
-    }
-
-    val controlRepository = remember {
-        ControlRepository()
-    }
-
-    // Retrieve the terrarium's display name using its document ID.
     LaunchedEffect(terrariumId) {
-        TerrariumRepository().getTerrarium(
+        terrariumRepository.getTerrarium(
             terrariumId = terrariumId,
-            onSuccess = { terrarium ->
-                terrariumName = terrarium.name
-            },
+            onSuccess = { terrarium -> terrariumName = terrarium.name },
             onError = { exception ->
                 terrariumName = "Terrarium"
                 errorMessage = exception.message
@@ -109,123 +69,79 @@ fun TerrariumScreen(
         )
     }
 
-    // Listen for sensor updates from Firestore.
-    DisposableEffect(terrariumId) {
+    DisposableEffect(sensorRepository, terrariumId) {
         var listener: ListenerRegistration? = null
-
-        val repository = SensorRepository.create()
-
-        if (repository != null) {
-            listener = repository.listenToLatest(
+        if (sensorRepository != null) {
+            listener = sensorRepository.listenToLatest(
                 onUpdate = { readings ->
-                    Log.d(
-                        "TerrariumScreen",
-                        "Requested terrarium ID: $terrariumId"
-                    )
-
-                    Log.d(
-                        "TerrariumScreen",
-                        "Received sensor terrarium IDs: ${
-                            readings.map { it.terrariumId }
-                        }"
-                    )
-
-                    allSensors = readings
-
-                    sensors = readings.filter {
-                        it.terrariumId == terrariumId
-                    }
-
-                    Log.d(
-                        "TerrariumScreen",
-                        "Matching sensors: ${sensors.map { it.id }}"
-                    )
+                    sensors = readings.filter { it.terrariumId == terrariumId }
                 },
                 onError = { exception ->
-                    errorMessage = exception.message
-                    Log.e(
-                        "TerrariumScreen",
-                        "Failed to retrieve sensors",
-                        exception
-                    )
+                    errorMessage = exception.message ?: "Unable to retrieve sensors."
+                    Log.e("TerrariumScreen", "Failed to retrieve sensors", exception)
                 }
             )
         } else {
             errorMessage = "Unable to connect to Firestore."
         }
-
-        onDispose {
-            listener?.remove()
-        }
+        onDispose { listener?.remove() }
     }
 
-    DisposableEffect(terrariumId) {
-        val listener = controlRepository.listenToControls(
-            terrariumId = terrariumId,
-
-            onUpdate = { controls ->
-                lightingEnabled =
-                    controls["lightingEnabled"] as? Boolean ?: false
-
-                heaterEnabled =
-                    controls["heaterEnabled"] as? Boolean ?: false
-
-                humidifierEnabled =
-                    controls["humidifierEnabled"] as? Boolean ?: false
-
-                automaticControlEnabled =
-                    controls["automaticControlEnabled"] as? Boolean ?: false
-
-                Log.d(
-                    "TerrariumScreen",
-                    "Controls updated from Firebase: $controls"
-                )
-            },
-            onError = { error ->
-                Log.e("TerrariumScreen", "Failed to listen to controls", error)
+    DisposableEffect(sensorRepository) {
+        val listener = sensorRepository?.listenToAvailableSensors(
+            onUpdate = { availableSensors = it },
+            onError = { exception ->
+                errorMessage = exception.message ?: "Unable to retrieve available sensors."
             }
         )
-
-        onDispose {
-            listener.remove()
-        }
+        onDispose { listener?.remove() }
     }
+
+    DisposableEffect(deviceRepository, terrariumId) {
+        val listener = deviceRepository.listenToDevices(
+            terrariumId = terrariumId,
+            onUpdate = { assignedDevices = it },
+            onError = { exception ->
+                errorMessage = exception.message ?: "Unable to retrieve configured devices."
+                Log.e("TerrariumScreen", "Failed to retrieve configured devices", exception)
+            }
+        )
+        onDispose { listener.remove() }
+    }
+
+    DisposableEffect(deviceRepository) {
+        val listener = deviceRepository.listenToAvailableOutlets(
+            onUpdate = { availableOutlets = it },
+            onError = { exception ->
+                errorMessage = exception.message ?: "Unable to retrieve outlet states."
+                Log.e("TerrariumScreen", "Failed to retrieve outlet states", exception)
+            }
+        )
+        onDispose { listener.remove() }
+    }
+
+    val devicesWithStates = assignedDevices.map { device ->
+        val physicalOutlet = availableOutlets.firstOrNull { it.id == device.id }
+        device.copy(
+            // The Pi reports the physical relay state through the inventory document.
+            // The requested state is stored with the terrarium's device configuration.
+            actualState = physicalOutlet?.actualState ?: false,
+            desiredState = physicalOutlet?.desiredState ?: false
+        )
+    }
+
+    val unassignedSensors = availableSensors.filter { it.assignedTerrariumId.isBlank() }
+    val sensorsAssignedToTerrarium =
+        availableSensors.filter { it.assignedTerrariumId == terrariumId }
+    val unassignedOutlets =
+        availableOutlets.filter { it.switchable && it.assignedTerrariumId.isBlank() }
 
     Scaffold(
         containerColor = sageGreen,
-        topBar = {
-            TopBar(
-                onSettingsClick = onSettingsClick,
-                onLogoutClick = onLogoutClick,
-                onBackClick = onBackClick,
-                onProfileClick = onProfileClick
-            )
-        },
-        bottomBar = {
-            Surface(
-                color = sageGreen,
-                shadowElevation = 4.dp
-            ) {
-                Button(
-                    onClick = {
-                        selectedSensorIds = emptySet()
-                        assignmentMessage = null
-                        assignmentError = null
-                        showAddSensorDialog = true
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0xFF2E5939)
-                    )
-                ) {
-                    Text("Add Sensors")
-                }
-            }
-        }
+        topBar = { TopBar(
+            onBackClick = onBackClick
+        ) }
     ) { innerPadding ->
-
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
@@ -233,8 +149,6 @@ fun TerrariumScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-
-            // Terrarium display name.
             item {
                 Text(
                     text = terrariumName,
@@ -242,28 +156,18 @@ fun TerrariumScreen(
                 )
             }
 
-            // Livestream thumbnail placeholder.
             item {
-                Text(
-                    text = "Livestream",
-                    style = MaterialTheme.typography.titleMedium
-                )
-
+                Text("Livestream", style = MaterialTheme.typography.titleMedium)
                 Card(
                     onClick = onLivestreamClick,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(200.dp),
+                    modifier = Modifier.fillMaxWidth().height(200.dp),
                     colors = CardDefaults.cardColors(
                         containerColor = MaterialTheme.colorScheme.surface
                     )
                 ) {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center
-                    ) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Text(
-                            text = "Livestream Thumbnail\nTap to view stream",
+                            "Livestream Thumbnail\nTap to view stream",
                             textAlign = TextAlign.Center,
                             style = MaterialTheme.typography.titleMedium
                         )
@@ -271,202 +175,167 @@ fun TerrariumScreen(
                 }
             }
 
-
-            // Environmental controls
+            // The controls are generated from the devices assigned to this terrarium.
             item {
-
-                EnvironmentalControls(
-                    lightingEnabled = lightingEnabled,
-                    onLightingChange = {
-                        lightingEnabled = it
-
-                        controlRepository.updateControl(
-                            terrariumId = terrariumId,
-                            controlName = "lightingEnabled",
-                            enabled = it,
-                            onError = { error ->
-                                Log.e("TerrariumControls", "Lighting update failed", error)
-                            }
-                        )
-                    },
-
-                    heaterEnabled = heaterEnabled,
-                    onHeaterChange = {
-                        heaterEnabled = it
-
-                        controlRepository.updateControl(
-                            terrariumId = terrariumId,
-                            controlName = "heaterEnabled",
-                            enabled = it,
-                            onError = { error ->
-                                Log.e("TerrariumControls", "Heater update failed", error)
-                            }
-                        )
-                    },
-
-                    humidifierEnabled = humidifierEnabled,
-                    onHumidifierChange = {
-                        humidifierEnabled = it
-
-                        controlRepository.updateControl(
-                            terrariumId = terrariumId,
-                            controlName = "humidifierEnabled",
-                            enabled = it,
-                            onError = { error ->
-                                Log.e("TerrariumControls", "Humidifier update failed", error)
-                            }
-                        )
-                    },
-
-                    automaticControlEnabled = automaticControlEnabled,
-
-                    onAutomaticControlChange = { enabled ->
-                        controlRepository.updateControl(
-                            terrariumId = terrariumId,
-                            controlName = "automaticControlEnabled",
-                            enabled = enabled,
-                            onSuccess = {
-                                Log.d(
-                                    "TerrariumControls",
-                                    "Automatic control updated to $enabled"
-                                )
-                            },
-                            onError = { error ->
-                                Log.e(
-                                    "TerrariumControls",
-                                    "Automatic control update failed",
-                                    error
-                                )
-                            }
-                        )
-                    }
-                )
-
-
-
-            }
-
-            // Sensor section title.
-            item {
-                Text(
-                    text = "Sensors",
-                    style = MaterialTheme.typography.titleLarge
-                )
-            }
-
-            // Error message.
-            if (errorMessage != null) {
-                item {
-                    Text(
-                        text = errorMessage ?: "",
-                        color = MaterialTheme.colorScheme.error
-                    )
-                }
-            }
-
-            // Empty sensor message.
-            if (sensors.isEmpty() && errorMessage == null) {
-                item {
-                    Text("No sensors found for this terrarium.")
-                }
-            }
-
-            // Sensor cards.
-// Sensor cards.
-            items(items = sensors, key = { it.id }) { sensor ->
-
-                var showRemoveConfirmation by remember(sensor.id) {
-                    mutableStateOf(false)
-                }
-
-                var isRemoving by remember(sensor.id) {
-                    mutableStateOf(false)
-                }
-
                 Card(
-                    modifier = Modifier
-                        .fillMaxWidth(),
-                    onClick = {
-                        onSensorClick(sensor.id)
-                    },
+                    modifier = Modifier.fillMaxWidth(),
                     colors = CardDefaults.cardColors(
                         containerColor = MaterialTheme.colorScheme.surface
                     )
                 ) {
                     Column(
-                        modifier = Modifier.padding(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                        Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-
-                        // Sensor title and delete button
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
+                        Text(
+                            "Environmental Controls",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        if (devicesWithStates.isEmpty()) {
                             Text(
-                                text = sensor.id,
-                                style = MaterialTheme.typography.titleSmall,
-                                modifier = Modifier.weight(1f)
+                                "Assigned devices will appear here automatically.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-
-                            IconButton(
-                                onClick = {
-                                    showRemoveConfirmation = true
-                                },
-                                modifier = Modifier.size(30.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Delete,
-                                    contentDescription = "Remove Sensor",
-                                    tint = MaterialTheme.colorScheme.error,
-                                    modifier = Modifier.size(18.dp)
+                        } else {
+                            devicesWithStates.forEach { device ->
+                                EnvironmentControlRow(
+                                    device = device,
+                                    onSaveLightingSchedule = { enabled, powerOnTime, powerOffTime ->
+                                        deviceRepository.saveLightingSchedule(
+                                            terrariumId = terrariumId,
+                                            outletId = device.id,
+                                            controlModeAuto = enabled,
+                                            powerOnTime = powerOnTime,
+                                            powerOffTime = powerOffTime,
+                                            onError = { exception ->
+                                                errorMessage = exception.message
+                                                    ?: "Unable to save the lighting schedule."
+                                            }
+                                        )
+                                    },
+                                    onManualStateChange = { enabled ->
+                                        deviceRepository.setDesiredState(
+                                            terrariumId = terrariumId,
+                                            outletId = device.id,
+                                            enabled = enabled,
+                                            onError = { exception ->
+                                                errorMessage = exception.message
+                                                    ?: "Unable to send device command."
+                                            }
+                                        )
+                                    }
                                 )
                             }
                         }
-
-                        HorizontalDivider()
-
-                        // Temperature and humidity side by side
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = "Temperature: %.1f °C".format(sensor.temperatureC),
-                                style = MaterialTheme.typography.bodySmall
-                            )
-
-                            Text(
-                                text = "Humidity: %.1f %%".format(sensor.humidityPct),
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                        }
-
-                        // Hardware information
-                        Text(
-                            text = "Address: ${sensor.address} | Bus: ${sensor.busNum}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
                     }
                 }
+            }
 
-                // Remove sensor confirmation dialog
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("Devices", style = MaterialTheme.typography.titleLarge)
+                    Button(
+                        onClick = {
+                            selectedOutletId = ""
+                            showAddDeviceDialog = true
+                        },
+                        enabled = unassignedOutlets.isNotEmpty() && !isAssigningDevice,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFF2E5939)
+                        )
+                    ) {
+                        Text("Add Device")
+                    }
+                }
+            }
+
+            if (devicesWithStates.isEmpty()) {
+                item {
+                    Text(
+                        if (unassignedOutlets.isEmpty()) {
+                            "No devices are assigned to this terrarium, and no available outlets were found."
+                        } else {
+                            "No devices assigned yet. Select Add Device to assign an outlet."
+                        },
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+            }
+
+            items(devicesWithStates, key = { it.id }) { device ->
+                var showRemoveConfirmation by remember(device.id) {
+                    mutableStateOf(false)
+                }
+                var isRemoving by remember(device.id) { mutableStateOf(false) }
+
+                DeviceStatusCard(
+                    device = device,
+                    sensors = sensorsAssignedToTerrarium,
+                    onSensorSelected = { sensorId ->
+                        val supportsSensorRange = device.type.equals("Heat", true) ||
+                                device.type.equals("Humidity", true)
+                        deviceRepository.saveDeviceConfiguration(
+                            terrariumId = terrariumId,
+                            outletId = device.id,
+                            type = device.type,
+                            controlModeAuto = sensorId.isNotBlank() && supportsSensorRange,
+                            sensorId = sensorId,
+                            thresholdLow = device.sensorThresholdLow,
+                            thresholdHigh = device.sensorThresholdHigh,
+                            onError = { exception ->
+                                errorMessage = exception.message
+                                    ?: "Unable to connect sensor to device."
+                            }
+                        )
+                    },
+                    onSaveRange = { low, high ->
+                        deviceRepository.saveDeviceConfiguration(
+                            terrariumId = terrariumId,
+                            outletId = device.id,
+                            type = device.type,
+                            controlModeAuto = device.controlModeAuto,
+                            sensorId = device.sensorId,
+                            thresholdLow = low,
+                            thresholdHigh = high,
+                            onError = { exception ->
+                                errorMessage = exception.message
+                                    ?: "Unable to save the operating range."
+                            }
+                        )
+                    },
+                    onAutomaticModeChanged = { automatic ->
+                        deviceRepository.saveDeviceConfiguration(
+                            terrariumId = terrariumId,
+                            outletId = device.id,
+                            type = device.type,
+                            controlModeAuto = automatic && device.sensorId.isNotBlank(),
+                            sensorId = device.sensorId,
+                            thresholdLow = device.sensorThresholdLow,
+                            thresholdHigh = device.sensorThresholdHigh,
+                            onError = { exception ->
+                                errorMessage = exception.message
+                                    ?: "Unable to update the control mode."
+                            }
+                        )
+                    },
+                    onRemoveClick = { showRemoveConfirmation = true }
+                )
+
                 if (showRemoveConfirmation) {
                     AlertDialog(
                         onDismissRequest = {
-                            if (!isRemoving) {
-                                showRemoveConfirmation = false
-                            }
+                            if (!isRemoving) showRemoveConfirmation = false
                         },
-                        title = {
-                            Text("Remove Sensor")
-                        },
+                        title = { Text("Remove Device") },
                         text = {
                             Text(
-                                "Are you sure you want to remove ${sensor.id} " +
-                                        "from this terrarium?"
+                                "Remove ${device.name.ifBlank { device.id }} from this terrarium? " +
+                                        "The physical device will remain registered and can be assigned again."
                             )
                         },
                         confirmButton = {
@@ -474,11 +343,157 @@ fun TerrariumScreen(
                                 enabled = !isRemoving,
                                 onClick = {
                                     isRemoving = true
+                                    deviceRepository.unassignOutlet(
+                                        terrariumId = terrariumId,
+                                        outletId = device.id,
+                                        onError = { exception ->
+                                            isRemoving = false
+                                            errorMessage = exception.message
+                                                ?: "Unable to remove device from terrarium."
+                                        }
+                                    )
+                                    // The repository reports failures only. The devices listener
+                                    // removes the card once the transaction succeeds.
+                                    showRemoveConfirmation = false
+                                    isRemoving = false
+                                }
+                            ) {
+                                if (isRemoving) {
+                                    CircularProgressIndicator(
+                                        Modifier.size(18.dp),
+                                        strokeWidth = 2.dp
+                                    )
+                                } else {
+                                    Text("Remove", color = MaterialTheme.colorScheme.error)
+                                }
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(
+                                enabled = !isRemoving,
+                                onClick = { showRemoveConfirmation = false }
+                            ) { Text("Cancel") }
+                        }
+                    )
+                }
+            }
 
-                                    val repository = SensorRepository.create()
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("Sensors", style = MaterialTheme.typography.titleLarge)
+                    Button(
+                        onClick = {
+                            selectedSensorId = ""
+                            showAddSensorDialog = true
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFF2E5939)
+                        ),
+                        enabled = unassignedSensors.isNotEmpty()
+                    ) {
+                        Text("Add Sensor")
+                    }
+                }
+            }
 
-                                    if (repository != null) {
-                                        repository.removeSensorFromTerrarium(
+            if (errorMessage != null) {
+                item {
+                    Text(
+                        errorMessage ?: "",
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            }
+
+            if (sensors.isEmpty() && errorMessage == null) {
+                item { Text("No sensors found for this terrarium.") }
+            }
+
+            items(sensors, key = { it.id }) { sensor ->
+                var showRemoveConfirmation by remember(sensor.id) {
+                    mutableStateOf(false)
+                }
+                var isRemoving by remember(sensor.id) { mutableStateOf(false) }
+
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = { onSensorClick(sensor.id, terrariumId) },
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surface
+                    )
+                ) {
+                    Column(
+                        Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                sensor.displayName.ifBlank { sensor.id },
+                                style = MaterialTheme.typography.titleSmall,
+                                modifier = Modifier.weight(1f)
+                            )
+                            IconButton(
+                                onClick = { showRemoveConfirmation = true },
+                                modifier = Modifier.size(30.dp)
+                            ) {
+                                Icon(
+                                    Icons.Default.Delete,
+                                    contentDescription = "Remove Sensor",
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                        HorizontalDivider()
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                "Temperature: %.1f °C".format(sensor.temperatureC),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            Text(
+                                "Humidity: %.1f %%".format(sensor.humidityPct),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                        Text(
+                            "Address: ${sensor.address} | Bus: ${sensor.busNum}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                if (showRemoveConfirmation) {
+                    AlertDialog(
+                        onDismissRequest = {
+                            if (!isRemoving) showRemoveConfirmation = false
+                        },
+                        title = { Text("Remove Sensor") },
+                        text = {
+                            Text(
+                                "Are you sure you want to remove " +
+                                        "${sensor.displayName.ifBlank { sensor.id }}?"
+                            )
+                        },
+                        confirmButton = {
+                            TextButton(
+                                enabled = !isRemoving,
+                                onClick = {
+                                    isRemoving = true
+                                    if (sensorRepository != null) {
+                                        sensorRepository.deleteSensor(
+                                            terrariumId = terrariumId,
                                             sensorId = sensor.id,
                                             onSuccess = {
                                                 isRemoving = false
@@ -493,215 +508,493 @@ fun TerrariumScreen(
                                     } else {
                                         isRemoving = false
                                         errorMessage = "Unable to connect to Firestore."
-                                        showRemoveConfirmation = false
                                     }
                                 }
                             ) {
                                 if (isRemoving) {
                                     CircularProgressIndicator(
-                                        modifier = Modifier.size(18.dp),
+                                        Modifier.size(18.dp),
                                         strokeWidth = 2.dp
                                     )
                                 } else {
-                                    Text(
-                                        "Remove",
-                                        color = MaterialTheme.colorScheme.error
-                                    )
+                                    Text("Remove", color = MaterialTheme.colorScheme.error)
                                 }
                             }
                         },
                         dismissButton = {
                             TextButton(
                                 enabled = !isRemoving,
-                                onClick = {
-                                    showRemoveConfirmation = false
-                                }
-                            ) {
-                                Text("Cancel")
-                            }
+                                onClick = { showRemoveConfirmation = false }
+                            ) { Text("Cancel") }
                         }
                     )
                 }
             }
         }
     }
-    // Add Sensors Dialog
-    if (showAddSensorDialog) {
 
-        // Sensors not already assigned to this terrarium
-        val availableSensors = allSensors.filter {
-            it.terrariumId != terrariumId
-        }
+    if (showAddSensorDialog) {
+        AlertDialog(
+            onDismissRequest = {
+                if (!isAssigningSensor) showAddSensorDialog = false
+            },
+            title = { Text("Add Sensor") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("Select an available sensor to assign to this terrarium.")
+                    if (unassignedSensors.isEmpty()) {
+                        Text("There are no available sensors.")
+                    } else {
+                        unassignedSensors.forEach { sensor ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { selectedSensorId = sensor.id }
+                                    .padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                RadioButton(
+                                    selected = selectedSensorId == sensor.id,
+                                    onClick = { selectedSensorId = sensor.id }
+                                )
+                                Column {
+                                    Text(
+                                        sensor.displayName.ifBlank { sensor.id },
+                                        style = MaterialTheme.typography.bodyMedium
+                                    )
+                                    Text(
+                                        "${sensor.model} | ${sensor.id}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = selectedSensorId.isNotBlank() &&
+                            !isAssigningSensor && sensorRepository != null,
+                    onClick = {
+                        isAssigningSensor = true
+                        sensorRepository?.assignSensorToTerrarium(
+                            terrariumId = terrariumId,
+                            sensorId = selectedSensorId,
+                            onSuccess = {
+                                isAssigningSensor = false
+                                showAddSensorDialog = false
+                                selectedSensorId = ""
+                            },
+                            onError = { exception ->
+                                isAssigningSensor = false
+                                errorMessage = exception.message ?: "Failed to assign sensor."
+                            }
+                        )
+                    }
+                ) {
+                    if (isAssigningSensor) {
+                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                    } else {
+                        Text("Assign")
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !isAssigningSensor,
+                    onClick = { showAddSensorDialog = false }
+                ) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (showAddDeviceDialog) {
+        var outletMenuExpanded by remember { mutableStateOf(false) }
+        val selectedOutlet = unassignedOutlets.firstOrNull { it.id == selectedOutletId }
 
         AlertDialog(
             onDismissRequest = {
-                showAddSensorDialog = false
+                if (!isAssigningDevice) showAddDeviceDialog = false
             },
-
-            title = {
-                Text("Add Sensors")
-            },
-
+            title = { Text("Add Device") },
             text = {
-                Column(
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-
-                    Text(
-                        text = "Select the sensors you want to add to $terrariumName."
-                    )
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    if (availableSensors.isEmpty()) {
-
-                        Text(
-                            text = "No additional sensors are available."
-                        )
-
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("Select a registered physical device to assign to this terrarium.")
+                    if (unassignedOutlets.isEmpty()) {
+                        Text("No unassigned devices are available. Register a device in Setup first.")
                     } else {
-
-                        LazyColumn(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(max = 400.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-
-                            items(
-                                items = availableSensors,
-                                key = { it.id }
-                            ) { sensor ->
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-
-                                    Checkbox(
-                                        checked = sensor.id in selectedSensorIds,
-                                        onCheckedChange = { checked ->
-
-                                            selectedSensorIds =
-                                                if (checked) {
-                                                    selectedSensorIds + sensor.id
-                                                } else {
-                                                    selectedSensorIds - sensor.id
-                                                }
+                        Box {
+                            OutlinedButton(
+                                onClick = { outletMenuExpanded = true },
+                                modifier = Modifier.fillMaxWidth(),
+                                enabled = !isAssigningDevice
+                            ) {
+                                Text(
+                                    selectedOutlet?.name?.ifBlank { selectedOutlet.id }
+                                        ?: "Select device"
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = outletMenuExpanded,
+                                onDismissRequest = { outletMenuExpanded = false }
+                            ) {
+                                unassignedOutlets.forEach { outlet ->
+                                    DropdownMenuItem(
+                                        text = {
+                                            Column {
+                                                Text(outlet.name.ifBlank { outlet.id })
+                                                Text(
+                                                    outlet.type.ifBlank { "Device type not specified" },
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        },
+                                        onClick = {
+                                            selectedOutletId = outlet.id
+                                            outletMenuExpanded = false
                                         }
                                     )
-
-                                    Card(
-                                        modifier = Modifier.weight(1f),
-                                        colors = CardDefaults.cardColors(
-                                            containerColor = MaterialTheme.colorScheme.surfaceVariant
-                                        )
-                                    ) {
-
-                                        Column(
-                                            modifier = Modifier.padding(12.dp),
-                                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                                        ) {
-
-                                            Text(
-                                                text = sensor.id,
-                                                style = MaterialTheme.typography.titleSmall
-                                            )
-
-                                            HorizontalDivider()
-
-                                            Text(
-                                                text = "Temperature: %.1f °C".format(
-                                                    sensor.temperatureC
-                                                )
-                                            )
-
-                                            Text(
-                                                text = "Humidity: %.1f %%".format(
-                                                    sensor.humidityPct
-                                                )
-                                            )
-
-                                            Text(
-                                                text = "Address: ${sensor.address}"
-                                            )
-
-                                            Text(
-                                                text = "Bus: ${sensor.busNum}"
-                                            )
-
-
-
-
-
-                                        }
-                                    }
                                 }
                             }
-                            item {
-                                if (assignmentMessage != null) {
-                                    Text(
-                                        text = assignmentMessage ?: "",
-                                        color = Color(0xFF2E5939)
-                                    )
-                                }
-
-                                if (assignmentError != null) {
-                                    Text(
-                                        text = assignmentError ?: "",
-                                        color = MaterialTheme.colorScheme.error
-                                    )
+                        }
+                        selectedOutlet?.let { outlet ->
+                            Card(
+                                colors = CardDefaults.cardColors(
+                                    containerColor = Color(0xFFF5F7F4)
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text("Selected Device", style = MaterialTheme.typography.titleSmall)
+                                    Text("Name: ${outlet.name}")
+                                    Text("Type: ${outlet.type.ifBlank { "Not specified" }}")
+                                    Text("Physical ID: ${outlet.id}")
                                 }
                             }
                         }
                     }
                 }
             },
-
             confirmButton = {
-                Button(
-                    enabled = selectedSensorIds.isNotEmpty(),
+                TextButton(
+                    enabled = selectedOutlet != null && !isAssigningDevice,
                     onClick = {
-
-                        val repository = SensorRepository.create()
-
-                        if (repository != null) {
-
-                            repository.assignSensorsToTerrarium(
-                                sensorIds = selectedSensorIds.toList(),
-                                terrariumId = terrariumId,
-
-                                onSuccess = {
-                                    assignmentMessage =
-                                        "Sensors successfully added."
-
-                                    showAddSensorDialog = false
-                                },
-
-                                onError = { exception ->
-                                    assignmentError =
-                                        exception.message
-                                            ?: "Unable to assign sensors."
-                                }
-                            )
-
-                        } else {
-                            assignmentError =
-                                "Unable to connect to Firestore."
-                        }
+                        val outlet = selectedOutlet ?: return@TextButton
+                        isAssigningDevice = true
+                        deviceRepository.assignOutlet(
+                            outletId = outlet.id,
+                            name = outlet.name,
+                            terrariumId = terrariumId,
+                            type = outlet.type,
+                            controlModeAuto = false,
+                            onSuccess = {
+                                isAssigningDevice = false
+                                showAddDeviceDialog = false
+                                selectedOutletId = ""
+                                errorMessage = null
+                            },
+                            onError = { exception ->
+                                isAssigningDevice = false
+                                errorMessage = exception.message
+                                    ?: "Unable to assign device."
+                            }
+                        )
                     }
                 ) {
-                    Text("Add Selected")
+                    if (isAssigningDevice) {
+                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                    } else {
+                        Text("Assign")
+                    }
                 }
             },
-
             dismissButton = {
                 TextButton(
+                    enabled = !isAssigningDevice,
                     onClick = {
-                        showAddSensorDialog = false
+                        showAddDeviceDialog = false
+                        selectedOutletId = ""
                     }
+                ) { Text("Cancel") }
+            }
+        )
+    }
+}
+
+@Composable
+private fun EnvironmentControlRow(
+    device: TerrariumDevice,
+    onSaveLightingSchedule: (Boolean, Int, Int) -> Unit,
+    onManualStateChange: (Boolean) -> Unit
+) {
+    val isLight = device.type.equals("Light", ignoreCase = true)
+
+    if (!isLight) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    device.name.ifBlank { device.id },
+                    style = MaterialTheme.typography.bodyLarge
+                )
+                Text(
+                    when {
+                        device.controlModeAuto -> "Automatic sensor control"
+                        device.sensorId.isNotBlank() -> "Manual override"
+                        else -> "Manual control"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Text(
+                if (device.actualState) "ON" else "OFF",
+                style = MaterialTheme.typography.labelLarge,
+                color = if (device.actualState) Color(0xFF2E7D32)
+                else MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.width(8.dp))
+            Switch(
+                checked = if (device.controlModeAuto) device.actualState else device.desiredState,
+                onCheckedChange = onManualStateChange,
+                enabled = !device.controlModeAuto
+            )
+        }
+        return
+    }
+
+    var expanded by remember(device.id) { mutableStateOf(false) }
+    var powerOnHour by remember(device.id) { mutableIntStateOf((device.powerOnTime / 100).coerceIn(0, 23)) }
+    var powerOnMinute by remember(device.id) { mutableIntStateOf((device.powerOnTime % 100).coerceIn(0, 59)) }
+    var powerOffHour by remember(device.id) { mutableIntStateOf((device.powerOffTime / 100).coerceIn(0, 23)) }
+    var powerOffMinute by remember(device.id) { mutableIntStateOf((device.powerOffTime % 100).coerceIn(0, 59)) }
+
+    var scheduleError by remember(device.id) { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(device.powerOnTime, device.powerOffTime) {
+        powerOnHour = (device.powerOnTime / 100).coerceIn(0, 23)
+        powerOnMinute = (device.powerOnTime % 100).coerceIn(0, 59)
+        powerOffHour = (device.powerOffTime / 100).coerceIn(0, 23)
+        powerOffMinute = (device.powerOffTime % 100).coerceIn(0, 59)
+    }
+
+    val powerOnTime = powerOnHour * 100 + powerOnMinute
+    val powerOffTime = powerOffHour * 100 + powerOffMinute
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    device.name.ifBlank { device.id },
+                    style = MaterialTheme.typography.bodyLarge
+                )
+                Text(
+                    if (device.controlModeAuto) "Daily schedule enabled"
+                    else "Manual lighting control",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Text(
+                if (device.actualState) "ON" else "OFF",
+                style = MaterialTheme.typography.labelLarge,
+                color = if (device.actualState) Color(0xFF2E7D32)
+                else MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.width(8.dp))
+            TextButton(
+                onClick = { expanded = !expanded },
+                contentPadding = PaddingValues(horizontal = 4.dp)
+            ) {
+                Text(if (expanded) "Hide ▲" else "Schedule ▼")
+            }
+        }
+
+        if (expanded) {
+            HorizontalDivider()
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Automatic schedule", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        if (device.controlModeAuto) {
+                            "This light follows its daily ON and OFF times."
+                        } else {
+                            "Enable this to run the daily lighting schedule."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = device.controlModeAuto,
+                    onCheckedChange = { enabled ->
+                        onSaveLightingSchedule(enabled, powerOnTime, powerOffTime)
+                    }
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Power ON", style = MaterialTheme.typography.labelLarge)
+                    Text(
+                        "%02d:%02d".format(powerOnHour, powerOnMinute),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = Color(0xFF2E5939)
+                    )
+                    WheelTimePicker(
+                        hour = powerOnHour,
+                        minute = powerOnMinute,
+                        onTimeChange = { hour, minute ->
+                            powerOnHour = hour
+                            powerOnMinute = minute
+                            scheduleError = null
+                        }
+                    )
+                }
+                Column(Modifier.weight(1f)) {
+                    Text("Power OFF", style = MaterialTheme.typography.labelLarge)
+                    Text(
+                        "%02d:%02d".format(powerOffHour, powerOffMinute),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = Color(0xFF2E5939)
+                    )
+                    WheelTimePicker(
+                        hour = powerOffHour,
+                        minute = powerOffMinute,
+                        onTimeChange = { hour, minute ->
+                            powerOffHour = hour
+                            powerOffMinute = minute
+                            scheduleError = null
+                        }
+                    )
+                }
+            }
+
+            Text(
+                "Scroll the hour and minute wheels to choose a time. Times use the 24-hour clock, and the schedule repeats every day.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            if (scheduleError != null) {
+                Text(
+                    scheduleError ?: "",
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+
+            Button(
+                onClick = {
+                    onSaveLightingSchedule(
+                        device.controlModeAuto,
+                        powerOnTime,
+                        powerOffTime
+                    )
+                    scheduleError = null
+                    expanded = false
+                },
+                modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Color(0xFF2E5939)
+                )
+            ) {
+                Text("Save Lighting Schedule")
+            }
+
+            if (!device.controlModeAuto) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Cancel")
+                    Text(
+                        "Manual power",
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Switch(
+                        checked = device.desiredState,
+                        onCheckedChange = onManualStateChange
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WheelTimePicker(
+    hour: Int,
+    minute: Int,
+    onTimeChange: (Int, Int) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        AndroidView(
+            modifier = Modifier.weight(1f).height(132.dp),
+            factory = { context ->
+                NumberPicker(context).apply {
+                    minValue = 0
+                    maxValue = 23
+                    wrapSelectorWheel = true
+                    setFormatter { value -> "%02d".format(value) }
+                    setOnValueChangedListener { _, _, newValue ->
+                        onTimeChange(newValue, minute)
+                    }
+                }
+            },
+            update = { picker ->
+                if (picker.value != hour) picker.value = hour
+                picker.setOnValueChangedListener { _, _, newValue ->
+                    onTimeChange(newValue, minute)
+                }
+            }
+        )
+        Text(":", style = MaterialTheme.typography.titleLarge)
+        AndroidView(
+            modifier = Modifier.weight(1f).height(132.dp),
+            factory = { context ->
+                NumberPicker(context).apply {
+                    minValue = 0
+                    maxValue = 59
+                    wrapSelectorWheel = true
+                    setFormatter { value -> "%02d".format(value) }
+                    setOnValueChangedListener { _, _, newValue ->
+                        onTimeChange(hour, newValue)
+                    }
+                }
+            },
+            update = { picker ->
+                if (picker.value != minute) picker.value = minute
+                picker.setOnValueChangedListener { _, _, newValue ->
+                    onTimeChange(hour, newValue)
                 }
             }
         )
@@ -709,100 +1002,273 @@ fun TerrariumScreen(
 }
 
 
-
 @Composable
-fun EnvironmentalControls(
-    lightingEnabled: Boolean,
-    onLightingChange: (Boolean) -> Unit,
-    heaterEnabled: Boolean,
-    onHeaterChange: (Boolean) -> Unit,
-    humidifierEnabled: Boolean,
-    onHumidifierChange: (Boolean) -> Unit,
-    automaticControlEnabled: Boolean,
-    onAutomaticControlChange: (Boolean) -> Unit
+private fun DeviceStatusCard(
+    device: TerrariumDevice,
+    sensors: List<AvailableSensor>,
+    onSensorSelected: (String) -> Unit,
+    onSaveRange: (Double, Double) -> Unit,
+    onAutomaticModeChanged: (Boolean) -> Unit,
+    onRemoveClick: () -> Unit
 ) {
+    var expanded by remember(device.id) { mutableStateOf(false) }
+    var sensorMenuExpanded by remember(device.id) { mutableStateOf(false) }
+    var lowText by remember(device.id) { mutableStateOf(device.sensorThresholdLow.toString()) }
+    var highText by remember(device.id) { mutableStateOf(device.sensorThresholdHigh.toString()) }
+    var rangeError by remember(device.id) { mutableStateOf<String?>(null) }
+    LaunchedEffect(device.sensorThresholdLow, device.sensorThresholdHigh) {
+        lowText = device.sensorThresholdLow.toString()
+        highText = device.sensorThresholdHigh.toString()
+    }
+
+    val selectedSensor = sensors.firstOrNull { it.id == device.sensorId }
+    val deviceType = device.type.lowercase()
+    val isHeat = deviceType.contains("heat")
+    val isHumidity = deviceType.contains("humid")
+    val supportsSensorRange = isHeat || isHumidity
+    val isLight = deviceType.contains("light")
+    val rangeLabel = if (isHumidity) "Humidity" else "Temperature"
+    val rangeUnit = if (isHumidity) "%" else "°C"
+    val hasSensor = device.sensorId.isNotBlank()
+
     Card(
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surface
-        )
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Text(
-                text = "Environmental Controls",
-                style = MaterialTheme.typography.titleSmall
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        device.name.ifBlank { device.id },
+                        style = MaterialTheme.typography.titleSmall
+                    )
+                    Text(
+                        device.type.ifBlank { "Device" },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(
+                        if (device.actualState) "ON" else "OFF",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = if (device.actualState) Color(0xFF2E7D32)
+                        else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        when {
+                            isLight && device.controlModeAuto -> "Scheduled"
+                            isLight -> "Manual"
+                            device.controlModeAuto -> "Automatic"
+                            hasSensor -> "Manual override"
+                            else -> "Manual"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(Modifier.width(4.dp))
+                IconButton(onClick = onRemoveClick, modifier = Modifier.size(36.dp)) {
+                    Icon(
+                        Icons.Default.Delete,
+                        contentDescription = "Remove device from terrarium",
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+                TextButton(
+                    onClick = { expanded = !expanded },
+                    contentPadding = PaddingValues(horizontal = 4.dp)
+                ) {
+                    Text(if (expanded) "▲" else "▼")
+                }
+            }
 
-            HorizontalDivider()
+            if (expanded) {
+                HorizontalDivider()
+                Text("Device Specifications", style = MaterialTheme.typography.titleSmall)
+                Text("Outlet ID: ${device.id}", style = MaterialTheme.typography.bodySmall)
+                Text("Actual state: ${if (device.actualState) "ON" else "OFF"}",
+                    style = MaterialTheme.typography.bodySmall)
+                Text("Desired state: ${if (device.desiredState) "ON" else "OFF"}",
+                    style = MaterialTheme.typography.bodySmall)
 
-            ControlSwitchRow(
-                title = "Lighting",
-                checked = lightingEnabled,
-                onCheckedChange = onLightingChange
-            )
+                if (!isLight) {
+                    HorizontalDivider()
+                    Text("Connected Sensor", style = MaterialTheme.typography.titleSmall)
+                    Box {
+                        OutlinedButton(
+                            onClick = { sensorMenuExpanded = true },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                selectedSensor?.displayName?.takeIf { it.isNotBlank() }
+                                    ?: device.sensorId.takeIf { it.isNotBlank() }
+                                    ?: "Select a sensor"
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = sensorMenuExpanded,
+                            onDismissRequest = { sensorMenuExpanded = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("No sensor") },
+                                onClick = {
+                                    onSensorSelected("")
+                                    sensorMenuExpanded = false
+                                }
+                            )
+                            sensors.forEach { sensor ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(sensor.displayName.ifBlank { sensor.id })
+                                    },
+                                    onClick = {
+                                        onSensorSelected(sensor.id)
+                                        sensorMenuExpanded = false
+                                    }
+                                )
+                            }
+                        }
+                    }
 
-            ControlSwitchRow(
-                title = "Heater",
-                checked = heaterEnabled,
-                onCheckedChange = onHeaterChange,
-                enabled = !automaticControlEnabled
-            )
+                    if (hasSensor) {
+                        if (supportsSensorRange) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("Automatic control", style = MaterialTheme.typography.titleSmall)
+                                    Text(
+                                        if (device.controlModeAuto) {
+                                            "The sensor controls this device."
+                                        } else {
+                                            "Manual override is active."
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Switch(
+                                    checked = !device.controlModeAuto,
+                                    onCheckedChange = { manualOverride ->
+                                        onAutomaticModeChanged(!manualOverride)
+                                    }
+                                )
+                            }
+                            Text(
+                                "Manual override",
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                            Text(
+                                "Turn this on to disable automatic control and operate the device manually.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            Text(
+                                "Sensor-based range control is not configured for this device type. " +
+                                        "It remains in manual mode.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
 
-            ControlSwitchRow(
-                title = "Humidifier",
-                checked = humidifierEnabled,
-                onCheckedChange = onHumidifierChange,
-                enabled = !automaticControlEnabled
-            )
-
-            HorizontalDivider()
-
-            ControlSwitchRow(
-                title = "Automatic Control",
-                checked = automaticControlEnabled,
-                onCheckedChange = onAutomaticControlChange
-            )
+                    if (supportsSensorRange && hasSensor) {
+                        HorizontalDivider()
+                        Text(
+                            "Operating Range",
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                        Text(
+                            if (isHeat) {
+                                "The heat pad turns on below the minimum temperature and off above the maximum."
+                            } else {
+                                "The humidifier turns on below the minimum humidity and off above the maximum."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = lowText,
+                                onValueChange = {
+                                    lowText = it
+                                    rangeError = null
+                                },
+                                modifier = Modifier.weight(1f),
+                                label = { Text("Minimum ($rangeUnit)") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
+                            )
+                            OutlinedTextField(
+                                value = highText,
+                                onValueChange = {
+                                    highText = it
+                                    rangeError = null
+                                },
+                                modifier = Modifier.weight(1f),
+                                label = { Text("Maximum ($rangeUnit)") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
+                            )
+                        }
+                        if (rangeError != null) {
+                            Text(
+                                rangeError ?: "",
+                                color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                        Button(
+                            onClick = {
+                                val low = lowText.toDoubleOrNull()
+                                val high = highText.toDoubleOrNull()
+                                when {
+                                    low == null || high == null ->
+                                        rangeError = "Enter valid numeric minimum and maximum values."
+                                    low >= high ->
+                                        rangeError = "The minimum must be lower than the maximum."
+                                    else -> {
+                                        onSaveRange(low, high)
+                                        rangeError = null
+                                    }
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color(0xFF2E5939)
+                            )
+                        ) {
+                            Text("Save Operating Range")
+                        }
+                    } else if (supportsSensorRange) {
+                        Text(
+                            "Assign a sensor to configure automatic control and its operating range.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                } else {
+                    HorizontalDivider()
+                    Text(
+                        "Lighting devices do not use sensors. Configure their daily power ON and OFF schedule in Environmental Controls above.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
         }
-    }
-}
-
-@Composable
-fun ControlSwitchRow(
-    title: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-    enabled: Boolean = true
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(36.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.bodySmall
-        )
-
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            enabled = enabled,
-            modifier = Modifier.height(28.dp)
-        )
-    }
-}
-
-@Preview(showBackground = true)
-@Composable
-fun TerrariumScreenPreview() {
-    FrontendTheme {
-        TerrariumScreen(
-            terrariumId = "Terrarium 1"
-        )
     }
 }

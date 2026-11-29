@@ -13,20 +13,20 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.tooling.preview.Preview
+
 import com.example.frontend.data.SensorThresholds
 import com.example.frontend.components.TopBar
 import com.example.frontend.data.SensorReading
 import com.example.frontend.data.SensorRepository
 import com.example.frontend.ui.theme.sageGreen
 import com.example.frontend.ui.theme.FrontendTheme
+import com.example.frontend.data.Measurement
 
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 
-import com.example.frontend.data.Measurement
 import java.text.SimpleDateFormat
 import java.util.Locale
-import com.google.firebase.firestore.ListenerRegistration
 
 data class SensorSettings(
     val sensorId: String,
@@ -39,13 +39,15 @@ data class SensorSettings(
 @Composable
 fun SensorScreen(
     sensorId: String,
+    terrariumId: String,
     onBackClick: () -> Unit = {},
     onSettingsClick: () -> Unit = {},
     onLogoutClick: () -> Unit = {},
     onProfileClick: () -> Unit = {},
     onSaveSettings: (SensorSettings) -> Unit = {}
 ) {
-    var sensor by remember {
+
+    var sensor by remember(sensorId, terrariumId) {
         mutableStateOf<SensorReading?>(null)
     }
 
@@ -94,35 +96,38 @@ fun SensorScreen(
         mutableStateOf<String?>(null)
     }
 
-    val settingsRepository = remember {
+    val repository = remember {
         SensorRepository.create()
     }
 
-    // Listen for updates to the selected sensor
-    DisposableEffect(sensorId) {
+    // Listen for updates to the selected sensor and its history
+    DisposableEffect(sensorId, terrariumId, repository) {
 
-        var sensorListener: ListenerRegistration? = null
-        var historyListener: ListenerRegistration? = null
-
-        val repository = SensorRepository.create()
+        var sensorListener: com.google.firebase.firestore.ListenerRegistration? = null
+        var historyListener: com.google.firebase.firestore.ListenerRegistration? = null
 
         if (repository != null) {
 
-            // Listen for live sensor readings
+            // Listen for live sensor readings across all terrariums.
+            // Filter using both the sensor ID and terrarium ID.
             sensorListener = repository.listenToLatest(
                 onUpdate = { readings ->
                     sensor = readings.firstOrNull {
-                        it.id == sensorId
+                        it.id == sensorId &&
+                                it.terrariumId == terrariumId
                     }
+
                     errorMessage = null
                 },
                 onError = { exception ->
                     errorMessage = exception.message
+                        ?: "Unable to load sensor readings."
                 }
             )
 
-            // Listen for historical measurements
+            // Listen to the selected sensor's nested measurements.
             historyListener = repository.listenToHistory(
+                terrariumId = terrariumId,
                 sensorId = sensorId,
                 onUpdate = { measurements ->
                     history = measurements
@@ -130,6 +135,7 @@ fun SensorScreen(
                 },
                 onError = { exception ->
                     historyError = exception.message
+                        ?: "Unable to load sensor history."
                 }
             )
 
@@ -144,15 +150,17 @@ fun SensorScreen(
         }
     }
 
+    // Listen for threshold settings
+    DisposableEffect(sensorId, terrariumId, repository) {
 
-    DisposableEffect(sensorId) {
-
-        if (settingsRepository == null) {
+        if (repository == null) {
             settingsSaveMessage = "Unable to connect to Firestore."
             onDispose { }
         } else {
+
             val settingsListener =
-                settingsRepository.listenToSensorSettings(
+                repository.listenToSensorSettings(
+                    terrariumId = terrariumId,
                     sensorId = sensorId,
 
                     onUpdate = { settings ->
@@ -183,15 +191,11 @@ fun SensorScreen(
         }
     }
 
-
     Scaffold(
         containerColor = sageGreen,
         topBar = {
             TopBar(
-                onSettingsClick = onSettingsClick,
-                onLogoutClick = onLogoutClick,
-                onBackClick = onBackClick,
-                onProfileClick = onProfileClick
+                onBackClick = onBackClick
             )
         }
     ) { innerPadding ->
@@ -205,14 +209,17 @@ fun SensorScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
 
-// Sensor title and remove button
+            // Sensor title and remove button
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
+
                 Text(
-                    text = sensorId,
+                    text = sensor?.displayName
+                        ?.takeIf { it.isNotBlank() }
+                        ?: sensorId,
                     style = MaterialTheme.typography.headlineMedium,
                     modifier = Modifier.weight(1f)
                 )
@@ -239,10 +246,12 @@ fun SensorScreen(
             )
 
             if (sensor != null) {
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+
                     ReadingCard(
                         title = "Temperature",
                         value = "%.1f °C".format(sensor!!.temperatureC),
@@ -267,6 +276,7 @@ fun SensorScreen(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+
                         Text(
                             text = "Sensor Information",
                             style = MaterialTheme.typography.titleMedium
@@ -275,10 +285,12 @@ fun SensorScreen(
                         HorizontalDivider()
 
                         InfoRow("Sensor ID", sensor!!.id)
+                        InfoRow("Terrarium ID", sensor!!.terrariumId)
                         InfoRow("I²C Address", sensor!!.address)
                         InfoRow("Bus Number", sensor!!.busNum.toString())
                     }
                 }
+
             } else {
                 Text(
                     text = errorMessage ?: "Loading sensor readings..."
@@ -318,7 +330,6 @@ fun SensorScreen(
 
                     } else {
 
-                        // Independently scrollable history list
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -376,8 +387,7 @@ fun SensorScreen(
                 }
             }
 
-
-// Editable settings
+            // Editable settings
             Text(
                 text = "Sensor Settings",
                 style = MaterialTheme.typography.titleLarge
@@ -404,6 +414,7 @@ fun SensorScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+
                         ThresholdField(
                             label = "Min (°C)",
                             value = minTemperature,
@@ -431,6 +442,7 @@ fun SensorScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+
                         ThresholdField(
                             label = "Min (%)",
                             value = minHumidity,
@@ -455,9 +467,9 @@ fun SensorScreen(
                     }
 
                     // Save button
-
                     Button(
                         onClick = {
+
                             val minTemp = minTemperature.toDoubleOrNull()
                             val maxTemp = maxTemperature.toDoubleOrNull()
                             val minHum = minHumidity.toDoubleOrNull()
@@ -469,7 +481,9 @@ fun SensorScreen(
                                 minHum == null ||
                                 maxHum == null
                             ) {
-                                validationError = "Please enter valid numbers."
+                                validationError =
+                                    "Please enter valid numbers."
+
                             } else if (
                                 minTemp >= maxTemp ||
                                 minHum >= maxHum ||
@@ -477,10 +491,15 @@ fun SensorScreen(
                                 maxHum > 100
                             ) {
                                 validationError =
-                                    "Check minimum and maximum values. Humidity must be between 0 and 100."
-                            } else if (settingsRepository == null) {
-                                validationError = "Unable to connect to Firestore."
+                                    "Check minimum and maximum values. " +
+                                            "Humidity must be between 0 and 100."
+
+                            } else if (repository == null) {
+                                validationError =
+                                    "Unable to connect to Firestore."
+
                             } else {
+
                                 validationError = null
                                 settingsSaveMessage = "Saving settings..."
 
@@ -491,12 +510,14 @@ fun SensorScreen(
                                     maxHumidity = maxHum
                                 )
 
-                                settingsRepository.saveSensorSettings(
+                                repository.saveSensorSettings(
+                                    terrariumId = terrariumId,
                                     sensorId = sensorId,
                                     settings = thresholds,
 
                                     onSuccess = {
-                                        settingsSaveMessage = "Settings saved successfully."
+                                        settingsSaveMessage =
+                                            "Settings saved successfully."
 
                                         onSaveSettings(
                                             SensorSettings(
@@ -523,6 +544,7 @@ fun SensorScreen(
                     ) {
                         Text("Save Changes")
                     }
+
                     settingsSaveMessage?.let { message ->
                         Text(
                             text = message,
@@ -534,7 +556,10 @@ fun SensorScreen(
             }
         }
     }
+
+    // Remove sensor confirmation
     if (showRemoveConfirmation) {
+
         AlertDialog(
             onDismissRequest = {
                 if (!isRemoving) {
@@ -554,29 +579,31 @@ fun SensorScreen(
                 TextButton(
                     enabled = !isRemoving,
                     onClick = {
-                        isRemoving = true
-
-                        val repository = SensorRepository.create()
 
                         if (repository != null) {
-                            repository.removeSensorFromTerrarium(
+
+                            isRemoving = true
+
+                            repository.deleteSensor(
+                                terrariumId = terrariumId,
                                 sensorId = sensorId,
+
                                 onSuccess = {
                                     isRemoving = false
                                     showRemoveConfirmation = false
                                     onBackClick()
                                 },
-                                onError = {
+
+                                onError = { exception ->
                                     isRemoving = false
-                                    showRemoveConfirmation = false
-                                    errorMessage = it.message
+                                    errorMessage = exception.message
                                         ?: "Failed to remove sensor."
                                 }
                             )
+
                         } else {
-                            isRemoving = false
-                            showRemoveConfirmation = false
                             errorMessage = "Unable to connect to Firestore."
+                            showRemoveConfirmation = false
                         }
                     }
                 ) {
@@ -639,7 +666,6 @@ private fun ReadingCard(
     }
 }
 
-
 @Composable
 private fun InfoRow(
     label: String,
@@ -653,7 +679,6 @@ private fun InfoRow(
         Text(text = value)
     }
 }
-
 
 @Composable
 private fun ThresholdField(
@@ -679,7 +704,8 @@ private fun ThresholdField(
 fun SensorScreenPreview() {
     FrontendTheme {
         SensorScreen(
-            sensorId = "sensor_1"
+            sensorId = "sensor_00",
+            terrariumId = "test_terrarium1"
         )
     }
 }
