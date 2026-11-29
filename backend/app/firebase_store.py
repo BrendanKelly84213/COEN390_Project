@@ -408,9 +408,14 @@ class FirebaseStore:
         for alert in alerts:
             document = alert.to_document()
             document["created_at"] = upload_time
-            batch.set(
-                self._client.collection(self._alerts_collection).document(),
-                document,
+
+            alert_ref = (
+                self._client.collection("terrariums")
+                .document(alert.terrarium_id)
+                .collection(self._alerts_collection)
+                .document()
             )
+
+            batch.set(alert_ref, document)
 
         batch.commit()

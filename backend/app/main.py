@@ -30,10 +30,14 @@ class SensorBundle(BaseModel):
 
 
 async def poll_loop(app: FastAPI):
-    """Read all configured sensors in the background so requests never touch the I2C bus."""
+    """Read sensors in the background and upload readings to Firebase."""
+
+    sensor_configs = None
+
     while True:
         try:
             readings = await asyncio.to_thread(read_all_sensors)
+
             bundle = SensorBundle(
                 sensors=[
                     SensorReading(
@@ -47,45 +51,70 @@ async def poll_loop(app: FastAPI):
                 ],
                 timestamp=datetime.now(timezone.utc),
             )
+
             app.state.latest = bundle
+
         except Exception:
             log.exception("Sensor read failed")
+
         else:
             firebase = getattr(app.state, "firebase", None)
+
             if firebase is not None and firebase.enabled:
                 try:
+                    if sensor_configs is None:
+                        sensor_configs = await asyncio.to_thread(
+                            firebase.get_enabled_sensors
+                        )
+
+                    firebase_readings = map_readings_to_firestore_sensors(
+                        readings,
+                        sensor_configs,
+                    )
+
                     thresholds = await asyncio.to_thread(
                         firebase.get_alert_thresholds
                     )
+
                     alerts = []
                     active_keys = None
+
                     if thresholds is not None:
                         alerts, active_keys = app.state.alert_monitor.evaluate(
-                            readings, thresholds, bundle.timestamp
+                            firebase_readings,
+                            thresholds,
+                            bundle.timestamp,
                         )
 
                     uploaded = await asyncio.to_thread(
                         firebase.upload_measurements,
-                        readings,
+                        firebase_readings,
                         bundle.timestamp,
                         alerts,
                     )
+
                     if uploaded:
                         if active_keys is not None:
                             app.state.alert_monitor.mark_published(
-                                active_keys, alerts, bundle.timestamp
+                                active_keys,
+                                alerts,
+                                bundle.timestamp,
                             )
+
                         if alerts:
-                            log.info("Published %d alert(s) to Firestore", len(alerts))
+                            log.info(
+                                "Published %d alert(s) to Firestore",
+                                len(alerts),
+                            )
                     else:
                         log.warning(
                             "Firebase upload failed; local API is unaffected"
                         )
+
                 except Exception:
                     log.exception("Unexpected Firebase upload error")
 
         await asyncio.sleep(POLL_INTERVAL_S)
-
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -111,3 +140,46 @@ async def sensor_data():
     if app.state.latest is None:
         raise HTTPException(status_code=503, detail="No reading available yet")
     return app.state.latest
+
+def map_readings_to_firestore_sensors(
+    readings: list[dict],
+    sensor_configs: list[dict],
+) -> list[dict]:
+    """Match physical readings to their Firestore sensor documents."""
+
+    sensor_lookup = {}
+
+    for sensor in sensor_configs:
+        key = (
+            int(sensor["bus_id"]),
+            int(sensor["i2c_address"], 0),
+        )
+        sensor_lookup[key] = sensor
+
+    mapped_readings = []
+
+    for reading in readings:
+        key = (
+            int(reading["bus_num"]),
+            int(reading["address"], 0),
+        )
+
+        sensor = sensor_lookup.get(key)
+
+        if sensor is None:
+            log.warning(
+                "No Firestore sensor matches bus %s, address %s",
+                reading["bus_num"],
+                reading["address"],
+            )
+            continue
+
+        mapped_readings.append({
+            **reading,
+            "id": sensor["id"],
+            "terrarium_id": sensor["terrarium_id"],
+            "bus_id": sensor["bus_id"],
+            "i2c_address": sensor["i2c_address"],
+        })
+
+    return mapped_readings
