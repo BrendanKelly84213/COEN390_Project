@@ -89,31 +89,24 @@ class SensorRepository(
             }
     }
 
-
+    // Convert a Firestore sensor document into SensorReading
     private fun toSensorReading(
         document: DocumentSnapshot
     ): SensorReading? {
 
+        val id = document.id
+
         return SensorReading(
-            id = document.id,
-
-            // Empty string means the sensor is not assigned
-            // to any terrarium yet.
-            terrariumId = document.getString("terrarium_id") ?: "",
-
+            id = id,
+            terrariumId = document.getString("terrarium_id")
+                ?: return null,
             busNum = document.getLong("bus_num")?.toInt() ?: 1,
-            address = document.getString("address") ?: "Unknown",
-
-            // These default to 0.0 until the sensor sends readings.
+            address = document.getString("address") ?: "0",
             temperatureC = doubleField(document, "temperature_c"),
             humidityPct = doubleField(document, "humidity_pct"),
-
-            recordedAt = document.getTimestamp("timestamp")?.toDate(),
-
-            displayName = document.getString("display_name") ?: ""
+            recordedAt = document.getTimestamp("timestamp")?.toDate()
         )
     }
-
 
     // Convert a Firestore measurement document into Measurement
     private fun toMeasurement(
@@ -153,24 +146,6 @@ class SensorRepository(
                         ?: document.getTimestamp("created_at")
                     )?.toDate()
         )
-    }
-
-    // Update the user-defined name of a sensor
-    fun renameSensor(
-        sensorId: String,
-        newName: String,
-        onSuccess: () -> Unit = {},
-        onError: (Exception) -> Unit = {}
-    ) {
-        firestore.collection(SENSORS_COLLECTION)
-            .document(sensorId)
-            .update("display_name", newName.trim())
-            .addOnSuccessListener {
-                onSuccess()
-            }
-            .addOnFailureListener { exception ->
-                onError(exception)
-            }
     }
 
     // Safely retrieve numeric Firestore fields

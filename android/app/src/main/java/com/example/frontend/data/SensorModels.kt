@@ -11,7 +11,6 @@ data class SensorReading(
     val temperatureC: Double,
     val humidityPct: Double,
     val recordedAt: Date?,
-    val displayName: String = "",
 )
 
 /** One historical document stored at `sensors/{sensorId}/measurements/{id}`. */

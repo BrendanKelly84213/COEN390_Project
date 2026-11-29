@@ -12,7 +12,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.Alignment
+
+
 import com.example.frontend.components.TopBar
 import com.example.frontend.components.TerrariumCard
 import com.example.frontend.data.SensorReading
@@ -20,8 +21,6 @@ import com.example.frontend.data.SensorRepository
 import com.example.frontend.data.Terrarium
 import com.example.frontend.data.TerrariumRepository
 import com.example.frontend.ui.theme.lightGreen
-import androidx.compose.foundation.shape.RoundedCornerShape
-
 
 @Composable
 fun DashboardScreen(
@@ -58,12 +57,6 @@ fun DashboardScreen(
     val terrariumRepository = remember {
         TerrariumRepository()
     }
-
-    val sensorRepository = remember {
-        SensorRepository()
-    }
-
-    val maxTerrariums = 2
 
     // Listen to terrariums and sensors from Firestore
     if (previewSensors == null) {
@@ -136,10 +129,39 @@ fun DashboardScreen(
 
         topBar = {
             TopBar(
+                onSettingsClick = onSettingsClick,
+                onLogoutClick = onLogoutClick,
+                onProfileClick = onProfileClick
             )
+        },
+
+        bottomBar = {
+            Surface(
+                color = lightGreen,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Button(
+                    onClick = {
+                        terrariumName = ""
+                        errorMessage = null
+                        showCreateDialog = true
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                        .height(55.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFF2E5939),
+                        contentColor = Color.White
+                    )
+                ) {
+                    Text(
+                        text = "+ Create Terrarium",
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                }
+            }
         }
-
-
     ) { innerPadding ->
 
         LazyColumn(
@@ -150,36 +172,6 @@ fun DashboardScreen(
 
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "My Terrariums",
-                        style = MaterialTheme.typography.titleLarge
-                    )
-
-                    if (terrariums.size < maxTerrariums) {
-                        TextButton(
-                            onClick = {
-                                terrariumName = ""
-                                errorMessage = null
-                                showCreateDialog = true
-                            },
-                            colors = ButtonDefaults.textButtonColors(
-                                containerColor = Color(0xFF2E5939),
-                                contentColor = Color.White
-                            ),
-                            shape = RoundedCornerShape(8.dp)
-                        ) {
-                            Text("+ Add Terrarium")
-                        }
-                    }
-                }
-            }
 
             items(
                 items = displayedTerrariums,
@@ -218,18 +210,6 @@ fun DashboardScreen(
                         },
                         onDeleteClick = {
                             showDeleteConfirmation = true
-                        },
-                        onRenameSensor = { sensorId, newName ->
-                            sensorRepository.renameSensor(
-                                sensorId = sensorId,
-                                newName = newName,
-                                onSuccess = {
-                                    Log.d("Dashboard", "Sensor renamed successfully")
-                                },
-                                onError = { exception ->
-                                    Log.e("Dashboard", "Failed to rename sensor", exception)
-                                }
-                            )
                         }
                     )
 
@@ -346,14 +326,8 @@ fun DashboardScreen(
 
             confirmButton = {
                 TextButton(
-                    enabled = terrariumName.isNotBlank()
-                            && !isCreating
-                            && terrariums.size < maxTerrariums,
+                    enabled = terrariumName.isNotBlank() && !isCreating,
                     onClick = {
-                        if (terrariums.size >= maxTerrariums) {
-                            errorMessage = "You can only create up to 2 terrariums."
-                            return@TextButton
-                        }
                         isCreating = true
                         errorMessage = null
 
