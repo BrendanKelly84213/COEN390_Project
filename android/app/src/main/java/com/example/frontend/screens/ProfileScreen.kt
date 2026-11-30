@@ -26,9 +26,6 @@ fun ProfileScreen(
         containerColor = sageGreen,
         topBar = {
             TopBar(
-                onSettingsClick = onSettingsClick,
-                onLogoutClick = onLogoutClick,
-                onBackClick = onBackClick
             )
         }
     ) { innerPadding ->

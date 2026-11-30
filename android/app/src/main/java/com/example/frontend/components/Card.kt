@@ -144,7 +144,7 @@ fun TerrariumCard(
                                 ) {
                                     Text(
                                         text = sensor.displayName
-                                            .ifBlank { "no-name" },
+                                            .ifBlank { sensor.id },
                                         style = MaterialTheme.typography.titleMedium,
                                         color = Color(0xFF2E5939),
                                         modifier = Modifier.weight(1f)
@@ -165,21 +165,6 @@ fun TerrariumCard(
                                         )
                                     }
                                 }
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = sensor.id
-                                            .ifBlank { sensor.id },
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = Color(0xFF808080),
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
-
-                                HorizontalDivider()
 
                                 // Temperature
                                 Row(
