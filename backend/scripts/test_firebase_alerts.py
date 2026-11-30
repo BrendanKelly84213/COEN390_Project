@@ -1,17 +1,20 @@
-"""Integration check for Firestore-stored alert thresholds.
+"""Integration check for per-sensor Firestore alert thresholds.
 
-This reads the real ``settings/alerts`` document through the same
+Reads terrariums and their sensor documents from
+``terrariums/{terrarium_id}/sensors/{sensor_id}`` through the same
 :class:`~app.firebase_store.FirebaseStore` used by the backend, creates a
-synthetic reading that violates those thresholds, and prints the alert(s) that
-would be published.
+synthetic reading that violates each sensor's ``alert_thresholds``, and prints
+the alert(s) that would be published to
+``terrariums/{terrarium_id}/alerts/{alert_id}``.
 
 By default nothing is written to Firestore. Pass ``--publish`` to write the
-alert document(s) to the configured alerts collection.
+alert document(s).
 
 Usage::
 
     cd backend
-    export FIREBASE_CREDENTIALS=/path/to/service-account.json
+    export FIREBASE_CREDENTIALS=monitor-dev-service-account.json
+    export FIREBASE_TERRARIUM_IDS=<terrarium_id>
     python -m scripts.test_firebase_alerts
 
     # Actually publish the test alert(s)
@@ -23,20 +26,13 @@ from __future__ import annotations
 import argparse
 from datetime import datetime, timezone
 
-from app.alerts import AlertThresholds, evaluate_readings
+from app.alerts import Alert, AlertThresholds, evaluate_sensor_reading
 from app.firebase_store import FirebaseStore
+from app.models import SensorConfig
 
 
 def _has_thresholds(thresholds: AlertThresholds) -> bool:
-    return any(
-        value is not None
-        for value in (
-            thresholds.temperature_min_c,
-            thresholds.temperature_max_c,
-            thresholds.humidity_min_pct,
-            thresholds.humidity_max_pct,
-        )
-    )
+    return thresholds.has_any
 
 
 def _violating_value(
@@ -52,48 +48,57 @@ def _violating_value(
 
 
 def _synthetic_reading(
-    thresholds: AlertThresholds,
-    sensor_id: str,
+    sensor: SensorConfig,
     temperature_override: float | None,
     humidity_override: float | None,
 ) -> tuple[dict, list[str]]:
-    temperature, temperature_reason = _violating_value(
-        thresholds.temperature_min_c,
-        thresholds.temperature_max_c,
-        15.0,
-    )
-    humidity, humidity_reason = _violating_value(
-        thresholds.humidity_min_pct,
-        thresholds.humidity_max_pct,
-        85.0,
-    )
+    thresholds = sensor.alert_thresholds
+    notes: list[str] = []
 
-    if temperature_override is not None:
-        temperature = temperature_override
-        temperature_reason = "manual override"
-    if humidity_override is not None:
-        humidity = humidity_override
-        humidity_reason = "manual override"
+    temperature: float | None = None
+    if sensor.measures_temperature:
+        temperature, temperature_reason = _violating_value(
+            thresholds.min_temperature,
+            thresholds.max_temperature,
+            15.0,
+        )
+        if temperature_override is not None:
+            temperature = temperature_override
+            temperature_reason = "manual override"
+        notes.append(f"temperature={temperature:g} °C ({temperature_reason})")
+
+    humidity: float | None = None
+    if sensor.measures_humidity:
+        humidity, humidity_reason = _violating_value(
+            thresholds.min_humidity,
+            thresholds.max_humidity,
+            85.0,
+        )
+        if humidity_override is not None:
+            humidity = humidity_override
+            humidity_reason = "manual override"
+        notes.append(f"humidity={humidity:g} % ({humidity_reason})")
 
     reading = {
-        "id": sensor_id,
-        "bus_num": 1,
-        "address": "0x44",
+        "terrarium_id": sensor.terrarium_id,
+        "id": sensor.sensor_id,
+        "bus_num": sensor.bus_num,
+        "address": sensor.address_hex,
+        "display_name": sensor.display_name,
+        "type": sensor.sensor_type,
+        "capabilities": sensor.capabilities,
+        "outlet_id": sensor.outlet_id,
         "temperature_c": temperature,
         "humidity_pct": humidity,
     }
-    notes = [
-        f"temperature={temperature:g} °C ({temperature_reason})",
-        f"humidity={humidity:g} % ({humidity_reason})",
-    ]
     return reading, notes
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(
         description=(
-            "Read user-defined alert thresholds from Firestore and generate a "
-            "test alert. Dry-run unless --publish is given."
+            "Read per-sensor alert thresholds from Firestore terrariums and "
+            "generate test alerts. Dry-run unless --publish is given."
         )
     )
     parser.add_argument(
@@ -102,9 +107,14 @@ def main() -> int:
         help="write the generated alert document(s) to Firestore",
     )
     parser.add_argument(
+        "--terrarium-id",
+        default=None,
+        help="only inspect sensors belonging to this terrarium ID",
+    )
+    parser.add_argument(
         "--sensor-id",
-        default="sensor_1",
-        help="sensor ID to use in the test reading (default: sensor_1)",
+        default=None,
+        help="only inspect this sensor ID",
     )
     parser.add_argument(
         "--temperature",
@@ -128,72 +138,86 @@ def main() -> int:
         )
         return 1
 
-    thresholds = store.get_alert_thresholds(force=True)
-    if thresholds is None:
-        print("Could not read thresholds from Firestore. Check the backend log.")
+    terrariums = store.get_terrariums(force=True)
+    if terrariums is None:
+        print("Could not read terrariums from Firestore. Check the backend log.")
         return 1
 
-    print(
-        "Thresholds from "
-        f"{store.alert_thresholds_document}:"
-    )
-    print(
-        f"  enabled={thresholds.enabled}, "
-        f"temperature_min_c={thresholds.temperature_min_c}, "
-        f"temperature_max_c={thresholds.temperature_max_c}, "
-        f"humidity_min_pct={thresholds.humidity_min_pct}, "
-        f"humidity_max_pct={thresholds.humidity_max_pct}"
-    )
+    if args.terrarium_id:
+        terrariums = [
+            t for t in terrariums if t.terrarium_id == args.terrarium_id
+        ]
 
-    if not thresholds.enabled:
-        print("Alert thresholds are disabled (enabled=false); nothing to test.")
+    if not terrariums:
+        print("No matching terrariums found in Firestore.")
         return 1
-    if not _has_thresholds(thresholds):
-        print(
-            "No thresholds are configured. Create settings/alerts in "
-            "Firestore with numeric threshold fields first."
-        )
-        return 1
-
-    reading, notes = _synthetic_reading(
-        thresholds,
-        args.sensor_id,
-        args.temperature,
-        args.humidity,
-    )
-    print("Synthetic reading:")
-    for note in notes:
-        print(f"  {note}")
 
     timestamp = datetime.now(timezone.utc)
-    alerts = evaluate_readings([reading], thresholds, timestamp)
-    if not alerts:
+    all_alerts: list[Alert] = []
+    matched_sensors = 0
+
+    for terrarium in terrariums:
         print(
-            "The synthetic reading did not violate any configured threshold. "
-            "Use --temperature/--humidity to choose a value manually."
+            f"Terrarium {terrarium.terrarium_id} ({terrarium.name or 'unnamed'}) "
+            f"- {len(terrarium.sensors)} sensor(s), {len(terrarium.outlets)} outlet(s)"
+        )
+        for sensor in terrarium.sensors:
+            if args.sensor_id and sensor.sensor_id != args.sensor_id:
+                continue
+            matched_sensors += 1
+            thresholds = sensor.alert_thresholds
+            print(
+                f"  Sensor {sensor.sensor_id} ({sensor.display_name or sensor.model}) "
+                f"bus={sensor.bus_num} addr={sensor.address_hex} "
+                f"type={sensor.sensor_type} outlet_id={sensor.outlet_id or 'none'}"
+            )
+            print(
+                f"    alert_thresholds: enabled={thresholds.enabled}, "
+                f"min_temperature={thresholds.min_temperature}, "
+                f"max_temperature={thresholds.max_temperature}, "
+                f"min_humidity={thresholds.min_humidity}, "
+                f"max_humidity={thresholds.max_humidity}"
+            )
+            if not thresholds.enabled or not _has_thresholds(thresholds):
+                print("    (no active alert thresholds configured)")
+                continue
+
+            reading, notes = _synthetic_reading(
+                sensor, args.temperature, args.humidity
+            )
+            print("    synthetic reading: " + ", ".join(notes))
+            alerts = evaluate_sensor_reading(reading, thresholds, timestamp)
+            for alert in alerts:
+                print(f"    -> [{alert.alert_type}] {alert.message}")
+            all_alerts.extend(alerts)
+
+    if matched_sensors == 0:
+        print("No matching sensors found in the selected terrarium(s).")
+        return 1
+
+    if not all_alerts:
+        print(
+            "No alerts were generated. Check that alert_thresholds are configured "
+            "or use --temperature/--humidity to choose a violating value."
         )
         return 1
 
-    print(f"Generated {len(alerts)} alert(s):")
-    for alert in alerts:
-        print(f"  [{alert.alert_type}] {alert.message}")
-
+    print(f"\nGenerated {len(all_alerts)} alert(s) total.")
     if not args.publish:
         print(
-            "\nDry run only. Re-run with --publish to write these alert "
-            "document(s) to Firestore."
+            "Dry run only. Re-run with --publish to write these alert "
+            "document(s) to terrariums/{terrarium_id}/alerts."
         )
         return 0
 
-    if not store.upload_alerts(alerts, timestamp):
+    if not store.upload_alerts(all_alerts, timestamp):
         print("Publishing failed. Check the backend log for the Firestore error.")
         return 1
 
     print(
-        f"\nPublished {len(alerts)} alert(s) to the "
-        f"{store.alerts_collection} collection."
+        f"Published {len(all_alerts)} alert(s) to "
+        f"{store.terrariums_collection}/{{terrarium_id}}/{store.alerts_subcollection}."
     )
-    print("Firebase Console -> Firestore Database -> Data -> alerts")
     return 0
 
 
