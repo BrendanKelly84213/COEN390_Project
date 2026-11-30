@@ -10,13 +10,16 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import androidx.navigation.NavType
+
 import com.example.frontend.components.BottomBar
 import com.example.frontend.screens.DashboardScreen
 import com.example.frontend.screens.TerrariumScreen
 import com.example.frontend.screens.SensorScreen
-import com.example.frontend.screens.ProfileScreen
 import com.example.frontend.screens.SetupScreen
 import com.example.frontend.screens.SettingsScreen
+
 @Composable
 fun AppNavigation() {
 
@@ -50,7 +53,6 @@ fun AppNavigation() {
                         launchSingleTop = true
                     }
                 }
-
             )
         }
     ) { innerPadding ->
@@ -74,54 +76,76 @@ fun AppNavigation() {
                 )
             }
 
-            composable("terrarium/{terrariumId}") { backStackEntry ->
+            composable(
+                route = "terrarium/{terrariumId}",
+                arguments = listOf(
+                    navArgument("terrariumId") {
+                        type = NavType.StringType
+                    }
+                )
+            ) { entry ->
 
                 val terrariumId =
-                    backStackEntry.arguments?.getString("terrariumId") ?: ""
+                    entry.arguments?.getString("terrariumId") ?: ""
 
                 TerrariumScreen(
                     terrariumId = terrariumId,
+
                     onBackClick = {
                         navController.popBackStack()
                     },
-                    onSensorClick = { sensorId ->
+
+                    onSensorClick = { sensorId, selectedTerrariumId ->
                         navController.navigate(
-                            "sensor/${Uri.encode(sensorId)}"
+                            "sensor/${Uri.encode(selectedTerrariumId)}/${Uri.encode(sensorId)}"
                         )
                     },
+
+                    onAddSensorClick = {
+                        navController.navigate("setup") {
+                            launchSingleTop = true
+                        }
+                    },
+
                     onProfileClick = {
                         navController.navigate("profile")
                     }
                 )
             }
 
-            composable("sensor/{sensorId}") { backStackEntry ->
+            composable(
+                route = "sensor/{terrariumId}/{sensorId}",
+                arguments = listOf(
+                    navArgument("terrariumId") {
+                        type = NavType.StringType
+                    },
+                    navArgument("sensorId") {
+                        type = NavType.StringType
+                    }
+                )
+            ) { entry ->
+
+                val terrariumId =
+                    entry.arguments?.getString("terrariumId") ?: ""
 
                 val sensorId =
-                    backStackEntry.arguments?.getString("sensorId") ?: ""
+                    entry.arguments?.getString("sensorId") ?: ""
 
                 SensorScreen(
                     sensorId = sensorId,
+                    terrariumId = terrariumId,
                     onBackClick = {
                         navController.popBackStack()
-                    },
-                    onProfileClick = {
-                        navController.navigate("profile")
                     }
                 )
             }
 
-            composable("profile") {
-                ProfileScreen(
-                    onBackClick = {
-                        navController.popBackStack()
-                    }
-                )
-            }
             composable("setup") {
                 SetupScreen(
-                    onSensorClick = { sensorId ->
-                        navController.navigate("sensor/$sensorId")
+                    onSensorClick = { sensorId, terrariumId ->
+                        navController.navigate(
+                            "sensor/${Uri.encode(terrariumId)}/${Uri.encode(sensorId)}"
+                        )
                     }
                 )
             }
@@ -129,7 +153,6 @@ fun AppNavigation() {
             composable("settings") {
                 SettingsScreen(
                     onLogoutClick = {
-                        // Connect Firebase sign-out here.
                         navController.navigate("login") {
                             popUpTo(0) {
                                 inclusive = true
