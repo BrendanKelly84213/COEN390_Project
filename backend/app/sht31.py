@@ -39,8 +39,8 @@ def _parse_int_list(value: str | None, default: list[int]) -> list[int]:
     return parsed or default
 
 def get_sensor_configs() -> list[tuple[int, int]]:
-    buses = _parse_int_list(os.getenv("SENSOR_BUSES"), [0, 1])
-    addresses = _parse_int_list(os.getenv("SENSOR_ADDRESSES"), [0x44, 0x45])
+    buses = _parse_int_list(os.getenv("SENSOR_BUSES"), [1])
+    addresses = _parse_int_list(os.getenv("SENSOR_ADDRESSES"), [0x44])
 
     if len(buses) == 1 and len(addresses) > 1:
         return [(buses[0], addr) for addr in addresses]
