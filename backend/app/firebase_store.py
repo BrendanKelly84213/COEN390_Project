@@ -5,8 +5,6 @@ credentials are configured; upload failures are logged and never stop the
 local sensor API.
 """
 
-#
-
 from __future__ import annotations
 
 import logging
@@ -88,7 +86,7 @@ class FirebaseStore:
         self._alerts_collection = alerts_collection
         self._alert_thresholds_document = alert_thresholds_document
         self._alert_thresholds_refresh_s = max(0.0, alert_thresholds_refresh_s)
-        self._alert_thresholds: dict[tuple[str, str], AlertThresholds] | None = None
+        self._alert_thresholds: AlertThresholds | None = None
         self._alert_thresholds_read_at = 0.0
         self._max_attempts = max(1, max_attempts)
         self._retry_backoff_s = max(0.0, retry_backoff_s)
@@ -108,7 +106,7 @@ class FirebaseStore:
     def alert_thresholds_document(self) -> str:
         return self._alert_thresholds_document
 
-    @classmethod #handles firebasse intialization
+    @classmethod
     def from_env(cls) -> "FirebaseStore":
         """Build a store from environment variables.
 
@@ -146,8 +144,8 @@ class FirebaseStore:
             return cls(None, **options)
 
         credentials_path = (
-            # os.getenv("FIREBASE_CREDENTIALS") Project crednetial looking at old FB
-            os.getenv("GOOGLE_APPLICATION_CREDENTIALS") #Standard cred for new GB
+            os.getenv("FIREBASE_CREDENTIALS")
+            or os.getenv("GOOGLE_APPLICATION_CREDENTIALS")
             or ""
         ).strip()
         project_id = (os.getenv("FIREBASE_PROJECT_ID") or "").strip()
@@ -206,98 +204,36 @@ class FirebaseStore:
         )
         return cls(client, firestore, **options)
 
-    #New Ibrahima Function for parsing data withing a set terrarium
-    def get_enabled_sensors(self) -> list[dict[str, Any]]:
-        """Retrieve enabled sensors across all terrariums."""
+    def get_alert_thresholds(self, *, force: bool = False) -> AlertThresholds | None:
+        """Read the user-defined thresholds from Firestore.
 
-        if not self.enabled:
-            return []
-
-        sensors = []
-
-        try:
-            terrariums = self._client.collection("terrariums").stream()
-
-            for terrarium in terrariums:
-                terrarium_id = terrarium.id
-
-                sensor_docs = (
-                    self._client.collection("terrariums")
-                    .document(terrarium_id)
-                    .collection("sensors")
-                    .where("enabled", "==", True)
-                    .stream()
-                )
-
-                for sensor in sensor_docs:
-                    sensor_data = sensor.to_dict()
-
-                    sensors.append({
-                        **sensor_data,
-                        "id": sensor.id,
-                        "terrarium_id": terrarium_id,
-                    })
-
-            return sensors
-
-        except Exception:
-            log.exception("Could not retrieve sensors from Firestore")
-            return []
-
-
-
-    def get_alert_thresholds(
-        self, *, force: bool = False
-    ) -> dict[tuple[str, str], AlertThresholds] | None:
-        """Read alert thresholds for each enabled sensor."""
-
+        Returns the last known thresholds when a refresh fails, or None if no
+        thresholds have ever been read. A missing document means "no thresholds
+        configured" rather than an error.
+        """
         if not self.enabled:
             return None
 
         now = time.monotonic()
-
         cache_is_fresh = (
             self._alert_thresholds is not None
             and now - self._alert_thresholds_read_at
             < self._alert_thresholds_refresh_s
         )
-
         if not force and cache_is_fresh:
             return self._alert_thresholds
 
         try:
-            thresholds_by_sensor = {}
-
-            terrariums = self._client.collection("terrariums").stream()
-
-            for terrarium in terrariums:
-                terrarium_id = terrarium.id
-
-                sensor_docs = (
-                    self._client.collection("terrariums")
-                    .document(terrarium_id)
-                    .collection("sensors")
-                    .where("enabled", "==", True)
-                    .stream()
-                )
-
-                for sensor in sensor_docs:
-                    sensor_data = sensor.to_dict() or {}
-
-                    thresholds_by_sensor[(terrarium_id, sensor.id)] = (
-                        AlertThresholds.from_mapping(
-                            sensor_data.get("alert_thresholds")
-                        )
-                    )
-
+            snapshot = self._alert_thresholds_ref().get()
+            data = snapshot.to_dict() if getattr(snapshot, "exists", False) else None
+            thresholds = AlertThresholds.from_mapping(data)
         except Exception:
             log.exception("Could not read alert thresholds from Firestore")
             return self._alert_thresholds
 
-        self._alert_thresholds = thresholds_by_sensor
+        self._alert_thresholds = thresholds
         self._alert_thresholds_read_at = now
-
-        return thresholds_by_sensor
+        return thresholds
 
     def _alert_thresholds_ref(self) -> Any:
         parts = [part for part in self._alert_thresholds_document.split("/") if part]
@@ -371,21 +307,16 @@ class FirebaseStore:
             sensor_id = str(sensor["id"])
             reading = {
                 "sensor_id": sensor_id,
-                "bus_id": sensor["bus_id"],
-                "i2c_address": sensor["i2c_address"],
+                "bus_num": sensor["bus_num"],
+                "address": sensor["address"],
                 "temperature_c": sensor["temperature_c"],
                 "humidity_pct": sensor["humidity_pct"],
                 "timestamp": recorded_at,
                 "uploaded_at": upload_time,
             }
 
-            terrarium_id = str(sensor["terrarium_id"])
-
-            sensor_ref = (
-                self._client.collection("terrariums")
-                .document(terrarium_id)
-                .collection("sensors")
-                .document(sensor_id)
+            sensor_ref = self._client.collection(self._sensors_collection).document(
+                sensor_id
             )
             batch.set(
                 sensor_ref.collection(self._measurements_subcollection).document(),
@@ -395,8 +326,9 @@ class FirebaseStore:
             batch.set(
                 sensor_ref,
                 {
-                    "bus_id": sensor["bus_id"],
-                    "i2c_address": sensor["i2c_address"],
+                    "id": sensor_id,
+                    "bus_num": sensor["bus_num"],
+                    "address": sensor["address"],
                     "temperature_c": sensor["temperature_c"],
                     "humidity_pct": sensor["humidity_pct"],
                     "timestamp": recorded_at,
@@ -408,14 +340,9 @@ class FirebaseStore:
         for alert in alerts:
             document = alert.to_document()
             document["created_at"] = upload_time
-
-            alert_ref = (
-                self._client.collection("terrariums")
-                .document(alert.terrarium_id)
-                .collection(self._alerts_collection)
-                .document()
+            batch.set(
+                self._client.collection(self._alerts_collection).document(),
+                document,
             )
-
-            batch.set(alert_ref, document)
 
         batch.commit()
