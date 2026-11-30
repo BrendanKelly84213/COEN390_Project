@@ -34,7 +34,7 @@ _DISABLED_VALUES = {"0", "false", "no", "off"}
 
 # A condition is identified by the sensor, metric, direction, and threshold.
 # Including the threshold means changing a threshold re-arms the alert.
-AlertKey = tuple[str, str, str, float]
+AlertKey = tuple[str, str, str, str, float]
 
 
 def _as_utc(value: datetime) -> datetime:
@@ -75,10 +75,10 @@ class AlertThresholds:
     def from_mapping(cls, data: Mapping[str, Any] | None) -> "AlertThresholds":
         data = data or {}
         return cls(
-            temperature_min_c=_number(data.get("temperature_min_c")),
-            temperature_max_c=_number(data.get("temperature_max_c")),
-            humidity_min_pct=_number(data.get("humidity_min_pct")),
-            humidity_max_pct=_number(data.get("humidity_max_pct")),
+            temperature_min_c=_number(data.get("min_temperature")),
+            temperature_max_c=_number(data.get("max_temperature")),
+            humidity_min_pct=_number(data.get("min_humidity")),
+            humidity_max_pct=_number(data.get("max_humidity")),
             enabled=_boolean(data.get("enabled"), True),
         )
 
@@ -87,6 +87,7 @@ class AlertThresholds:
 class Alert:
     """One threshold violation ready to be written to Firestore."""
 
+    terrarium_id: str
     sensor_id: str
     alert_type: str
     condition: str
@@ -98,10 +99,17 @@ class Alert:
 
     @property
     def key(self) -> AlertKey:
-        return (self.sensor_id, self.alert_type, self.condition, self.threshold)
+        return (
+            self.terrarium_id,
+            self.sensor_id,
+            self.alert_type,
+            self.condition,
+            self.threshold,
+        )
 
     def to_document(self) -> dict[str, Any]:
         return {
+            "terrarium_id": self.terrarium_id,
             "sensor_id": self.sensor_id,
             "type": self.alert_type,
             "condition": self.condition,
@@ -141,19 +149,24 @@ def _rules(
 
 def evaluate_readings(
     readings: Iterable[Mapping[str, Any]],
-    thresholds: AlertThresholds,
+    thresholds_by_sensor: Mapping[tuple[str, str], AlertThresholds],
     timestamp: datetime,
 ) -> list[Alert]:
     """Return every threshold violation in one batch of sensor readings."""
-    if not thresholds.enabled:
-        return []
-
     observed_at = _as_utc(timestamp)
     alerts: list[Alert] = []
 
     for sensor in readings:
+        terrarium_id = str(sensor.get("terrarium_id") or "unknown")
         sensor_id = str(sensor.get("id") or "unknown")
-        for alert_type, field, threshold, condition, unit in _rules(thresholds):
+
+        sensor_thresholds = thresholds_by_sensor.get(
+            (terrarium_id, sensor_id)
+        )
+
+        if sensor_thresholds is None or not sensor_thresholds.enabled:
+            continue
+        for alert_type, field, threshold, condition, unit in _rules(sensor_thresholds):
             value = _number(sensor.get(field))
             if value is None:
                 continue
@@ -171,6 +184,7 @@ def evaluate_readings(
             label = "Temperature" if alert_type == "temperature" else "Humidity"
             alerts.append(
                 Alert(
+                    terrarium_id=terrarium_id,
                     sensor_id=sensor_id,
                     alert_type=alert_type,
                     condition=condition,
@@ -214,18 +228,17 @@ class AlertMonitor:
     def evaluate(
         self,
         readings: Iterable[Mapping[str, Any]],
-        thresholds: AlertThresholds,
+        thresholds_by_sensor: Mapping[tuple[str, str], AlertThresholds],
         timestamp: datetime,
     ) -> tuple[list[Alert], set[AlertKey]]:
         """Return alerts to publish now, plus all currently active conditions."""
-        if not thresholds.enabled:
-            return [], set()
-
         observed_at = _as_utc(timestamp)
         active: set[AlertKey] = set()
         alerts: list[Alert] = []
 
-        for alert in evaluate_readings(readings, thresholds, observed_at):
+        for alert in evaluate_readings(
+            readings, thresholds_by_sensor, observed_at
+        ):
             key = alert.key
             active.add(key)
 
