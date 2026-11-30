@@ -153,9 +153,10 @@ terrariums/{terrarium_id}/sensors/{sensor_id}/measurements/{measurement_id}
     temperature_c, humidity_pct, timestamp, uploaded_at
 
 terrariums/{terrarium_id}/outlets/{outlet_id}
-    name, type, sensorId / sensor_id, controlModeAuto,
+    name, type, gpio, switchable, sensorId / sensor_id,
+    controlModeAuto, desiredState, actualState, mode / control_mode,
     sensorThresholdLow, sensorThresholdHigh, control_thresholds,
-    desiredState, actualState, powerOnTime, powerOffTime
+    powerOnTime, powerOffTime, updated_at
 
 terrariums/{terrarium_id}/alerts/{alert_id}
     terrarium_id, sensor_id, sensor_name, type, condition,
@@ -167,10 +168,45 @@ terrariums/{terrarium_id}/alerts/{alert_id}
   `alert_thresholds` from Firestore and merges latest readings back into
   `terrariums/{terrarium_id}/sensors/{sensor_id}` without overwriting
   user-configured fields (including `outlet_id` and `alert_thresholds`).
+- The Pi drives each outlet's `gpio` (BCM pin number) based on its mode
+  (`always_on`, `always_off`, or `auto`) and merges `actualState` back onto
+  `terrariums/{terrarium_id}/outlets/{outlet_id}`.
 - `timestamp` is when the Pi recorded the reading (UTC).
 - `updated_at` / `uploaded_at` / `created_at` are Firestore server timestamps.
 - `alerts.type` is `temperature` or `humidity`; `alerts.condition` is `below`
   or `above`.
+
+### Outlet Control (GPIO)
+
+Each outlet under `terrariums/{terrarium_id}/outlets/{outlet_id}` specifies a
+`gpio` (Raspberry Pi BCM pin number, default allowed range `4–27` so I2C sensor
+pins `0–3` cannot be clobbered). The Pi validates every outlet across all of its
+terrariums and refuses to drive any missing, out-of-range, or conflicting GPIO
+pins.
+
+Supported modes (via `controlModeAuto` + `desiredState`, or optional `mode` /
+`control_mode`):
+- **Always On:** `controlModeAuto: false`, `desiredState: true` (or `mode: "always_on"`)
+- **Always Off:** `controlModeAuto: false`, `desiredState: false` (or `mode: "always_off"`)
+- **Auto:** `controlModeAuto: true` (or `mode: "auto"`), using the outlet's own
+  control thresholds (`sensorThresholdLow` / `sensorThresholdHigh` or
+  `control_thresholds`) against its linked sensor (`sensorId`):
+  - `sensor_value < min_threshold` → **ON**
+  - `sensor_value > max_threshold` → **OFF**
+  - In between → **hold current state** (hysteresis)
+  - Missing sensor, missing reading, or invalid thresholds → **fail-safe OFF**
+
+GPIO environment variables:
+- `GPIO_MODE` - `fake` (in-memory mock for laptop testing) or `real` (Raspberry
+  Pi `gpiozero` / `RPi.GPIO`). Defaults to `fake` when `SENSOR_MODE` is `fake`
+  or `fake_alert`, otherwise `real`.
+- `GPIO_ACTIVE_HIGH` - `true` by default; set `false` for active-low relay
+  boards.
+- `GPIO_ALLOWED_PINS` - optional comma-separated allowlist of BCM pins (default
+  `4–27`).
+
+Inspect live outlet decisions locally at `GET /api/v1/outlets` or
+`GET /api/v1/terrariums`.
 
 ### Alerts
 
@@ -256,7 +292,7 @@ a specific sensor or force a specific reading.
 - `FIREBASE_ALERTS_SUBCOLLECTION` - alerts subcollection under each terrarium
   (default: `alerts`).
 - `FIREBASE_CONFIG_REFRESH_S` - how often to re-read terrariums, sensors,
-  outlets, and alert thresholds from Firestore, in seconds (default: `60`).
+  outlets, and alert thresholds from Firestore, in seconds (default: `10`).
 - `ALERT_REPEAT_S` - how often to repeat an alert while a condition persists, in
   seconds (default: `300`).
 - `FIREBASE_MAX_ATTEMPTS` - upload attempts per poll (default: `3`).

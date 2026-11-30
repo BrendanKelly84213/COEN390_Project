@@ -282,7 +282,10 @@ class OutletConfig:
     outlet_id: str
     name: str = ""
     outlet_type: str = ""
+    gpio: int | None = None
+    switchable: bool = True
     sensor_id: str | None = None
+    control_mode: str = "always_off"  # "auto", "always_on", or "always_off"
     control_mode_auto: bool = False
     desired_state: bool = False
     actual_state: bool = False
@@ -290,6 +293,49 @@ class OutletConfig:
     power_on_time: int | None = None
     power_off_time: int | None = None
     user_id: str | None = None
+
+    @property
+    def key(self) -> tuple[str, str]:
+        return (self.terrarium_id, self.outlet_id)
+
+    @property
+    def control_metric(self) -> str | None:
+        """Return 'temperature' for heaters, 'humidity' for humidifiers, else None."""
+        normalized = self.outlet_type.strip().lower()
+        if "heat" in normalized or "temp" in normalized:
+            return "temperature"
+        if "humid" in normalized or "mist" in normalized:
+            return "humidity"
+        return None
+
+    def control_bounds(self) -> tuple[float | None, float | None]:
+        """Return (min_threshold, max_threshold) for this outlet's controlled metric."""
+        metric = self.control_metric
+        if metric == "temperature":
+            low = (
+                self.control_thresholds.min_temperature
+                if self.control_thresholds.min_temperature is not None
+                else self.control_thresholds.low
+            )
+            high = (
+                self.control_thresholds.max_temperature
+                if self.control_thresholds.max_temperature is not None
+                else self.control_thresholds.high
+            )
+            return low, high
+        if metric == "humidity":
+            low = (
+                self.control_thresholds.min_humidity
+                if self.control_thresholds.min_humidity is not None
+                else self.control_thresholds.low
+            )
+            high = (
+                self.control_thresholds.max_humidity
+                if self.control_thresholds.max_humidity is not None
+                else self.control_thresholds.high
+            )
+            return low, high
+        return self.control_thresholds.low, self.control_thresholds.high
 
     @classmethod
     def from_firestore(
@@ -303,24 +349,51 @@ class OutletConfig:
         sensor_id = _clean_optional_str(
             data.get("sensor_id") if "sensor_id" in data else data.get("sensorId")
         )
+        gpio = _optional_int(
+            data.get("gpio") if "gpio" in data else data.get("gpio_pin")
+        )
+        switchable = _boolean(data.get("switchable"), True)
+
+        control_mode_auto = _boolean(
+            data.get("controlModeAuto")
+            if "controlModeAuto" in data
+            else data.get("control_mode_auto"),
+            False,
+        )
+        desired_state = _boolean(
+            data.get("desiredState")
+            if "desiredState" in data
+            else data.get("desired_state"),
+            False,
+        )
+        raw_mode = _clean_optional_str(
+            data.get("control_mode")
+            if "control_mode" in data
+            else data.get("mode")
+        )
+        control_mode = _resolve_control_mode(
+            raw_mode, control_mode_auto, desired_state
+        )
+        if control_mode == "auto":
+            control_mode_auto = True
+        elif control_mode == "always_on":
+            control_mode_auto = False
+            desired_state = True
+        else:
+            control_mode_auto = False
+            desired_state = False
+
         return cls(
             terrarium_id=terrarium_id,
             outlet_id=outlet_id,
             name=_clean_str(data.get("name")),
             outlet_type=outlet_type,
+            gpio=gpio,
+            switchable=switchable,
             sensor_id=sensor_id,
-            control_mode_auto=_boolean(
-                data.get("controlModeAuto")
-                if "controlModeAuto" in data
-                else data.get("control_mode_auto"),
-                False,
-            ),
-            desired_state=_boolean(
-                data.get("desiredState")
-                if "desiredState" in data
-                else data.get("desired_state"),
-                False,
-            ),
+            control_mode=control_mode,
+            control_mode_auto=control_mode_auto,
+            desired_state=desired_state,
             actual_state=_boolean(
                 data.get("actualState")
                 if "actualState" in data
@@ -344,6 +417,26 @@ class OutletConfig:
                 data.get("userId") if "userId" in data else data.get("user_id")
             ),
         )
+
+
+def _resolve_control_mode(
+    raw_mode: str | None,
+    control_mode_auto: bool,
+    desired_state: bool,
+) -> str:
+    if raw_mode is not None:
+        normalized = raw_mode.strip().lower().replace("-", "_").replace(" ", "_")
+        if normalized == "auto":
+            return "auto"
+        if normalized in {"on", "always_on", "true", "1"}:
+            return "always_on"
+        if normalized in {"off", "always_off", "false", "0"}:
+            return "always_off"
+        if normalized == "manual":
+            return "always_on" if desired_state else "always_off"
+    if control_mode_auto:
+        return "auto"
+    return "always_on" if desired_state else "always_off"
 
 
 @dataclass(frozen=True)

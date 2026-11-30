@@ -8,6 +8,7 @@ from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 
 from .alerts import AlertMonitor
+from .control import OutletControlResult, OutletController
 from .firebase_store import FirebaseStore
 from .models import TerrariumConfig
 from .sht31 import read_all_sensors, read_configured_sensors
@@ -69,11 +70,27 @@ class OutletConfigResponse(BaseModel):
     terrarium_id: str
     name: str
     type: str
+    gpio: int | None = None
+    switchable: bool
     sensor_id: str | None = None
+    control_mode: str
     control_mode_auto: bool
     desired_state: bool
     actual_state: bool
     control_thresholds: ControlThresholdsResponse
+
+
+class OutletStatusResponse(BaseModel):
+    outlet_id: str
+    terrarium_id: str
+    name: str
+    type: str
+    gpio: int | None = None
+    sensor_id: str | None = None
+    control_mode: str
+    actual_state: bool
+    applied: bool
+    reason: str
 
 
 class TerrariumResponse(BaseModel):
@@ -84,7 +101,11 @@ class TerrariumResponse(BaseModel):
     outlets: list[OutletConfigResponse]
 
 
-def _serialize_terrarium(terrarium: TerrariumConfig) -> TerrariumResponse:
+def _serialize_terrarium(
+    terrarium: TerrariumConfig,
+    live_outlets: dict[tuple[str, str], OutletControlResult] | None = None,
+) -> TerrariumResponse:
+    live_outlets = live_outlets or {}
     return TerrariumResponse(
         terrarium_id=terrarium.terrarium_id,
         name=terrarium.name,
@@ -116,10 +137,17 @@ def _serialize_terrarium(terrarium: TerrariumConfig) -> TerrariumResponse:
                 terrarium_id=outlet.terrarium_id,
                 name=outlet.name,
                 type=outlet.outlet_type,
+                gpio=outlet.gpio,
+                switchable=outlet.switchable,
                 sensor_id=outlet.sensor_id,
+                control_mode=outlet.control_mode,
                 control_mode_auto=outlet.control_mode_auto,
                 desired_state=outlet.desired_state,
-                actual_state=outlet.actual_state,
+                actual_state=(
+                    live_outlets[outlet.key].actual_state
+                    if outlet.key in live_outlets and live_outlets[outlet.key].applied
+                    else outlet.actual_state
+                ),
                 control_thresholds=ControlThresholdsResponse(
                     low=outlet.control_thresholds.low,
                     high=outlet.control_thresholds.high,
@@ -156,8 +184,9 @@ def _build_bundle(readings: list[dict], timestamp: datetime) -> SensorBundle:
 
 
 async def poll_once(app: FastAPI) -> None:
-    """Execute one poll cycle: load config (if Firebase enabled), read I2C, and sync."""
+    """Execute one poll cycle: load config, read I2C, drive GPIO outlets, and sync."""
     firebase = getattr(app.state, "firebase", None)
+    outlet_controller = getattr(app.state, "outlet_controller", None)
     timestamp = datetime.now(timezone.utc)
 
     if firebase is not None and firebase.enabled:
@@ -172,47 +201,72 @@ async def poll_once(app: FastAPI) -> None:
         configured_sensors = [
             sensor for terrarium in terrariums for sensor in terrarium.sensors
         ]
-        if not configured_sensors:
+
+        readings: list[dict] = []
+        if configured_sensors:
+            try:
+                readings = await asyncio.to_thread(
+                    read_configured_sensors, configured_sensors
+                )
+            except Exception:
+                log.exception("Sensor read failed")
+                readings = []
+        else:
             log.info(
                 "No sensors configured across %d terrarium(s) in Firestore",
                 len(terrariums),
             )
-            app.state.latest = SensorBundle(sensors=[], timestamp=timestamp)
-            return
-
-        try:
-            readings = await asyncio.to_thread(
-                read_configured_sensors, configured_sensors
-            )
-        except Exception:
-            log.exception("Sensor read failed")
-            return
 
         bundle = _build_bundle(readings, timestamp)
         app.state.latest = bundle
 
-        if not readings:
-            return
+        # Drive GPIO outlets (manual always_on/always_off + auto threshold hysteresis).
+        outlet_results: list[OutletControlResult] = []
+        pending_outlet_updates: list[OutletControlResult] = []
+        if outlet_controller is not None:
+            try:
+                outlet_results, pending_outlet_updates = await asyncio.to_thread(
+                    outlet_controller.apply, terrariums, readings
+                )
+                app.state.outlet_results = outlet_results
+            except Exception:
+                log.exception("Outlet control update failed")
 
-        try:
+        alerts = []
+        active_keys = None
+        if readings:
             thresholds_by_sensor = {
                 sensor.key: sensor.alert_thresholds for sensor in configured_sensors
             }
             alerts, active_keys = app.state.alert_monitor.evaluate(
                 readings, thresholds_by_sensor, bundle.timestamp
             )
+
+        if not readings and not alerts and not pending_outlet_updates:
+            return
+
+        try:
             uploaded = await asyncio.to_thread(
                 firebase.upload_measurements,
                 readings,
                 bundle.timestamp,
                 alerts,
+                pending_outlet_updates,
             )
             if uploaded:
-                app.state.alert_monitor.mark_published(
-                    active_keys, alerts, bundle.timestamp
-                )
+                if active_keys is not None:
+                    app.state.alert_monitor.mark_published(
+                        active_keys, alerts, bundle.timestamp
+                    )
+                if outlet_controller is not None and pending_outlet_updates:
+                    outlet_controller.mark_synced(pending_outlet_updates)
                 if alerts:
                     log.info("Published %d alert(s) to Firestore", len(alerts))
+                if pending_outlet_updates:
+                    log.info(
+                        "Synced %d outlet state update(s) to Firestore",
+                        len(pending_outlet_updates),
+                    )
             else:
                 log.warning("Firebase upload failed; local API is unaffected")
         except Exception:
@@ -228,7 +282,7 @@ async def poll_once(app: FastAPI) -> None:
 
 
 async def poll_loop(app: FastAPI):
-    """Read all configured sensors in the background so requests never touch the I2C bus."""
+    """Read sensors and apply outlet control in the background."""
     while True:
         await poll_once(app)
         await asyncio.sleep(POLL_INTERVAL_S)
@@ -238,8 +292,10 @@ async def poll_loop(app: FastAPI):
 async def lifespan(app: FastAPI):
     app.state.latest = None
     app.state.terrariums = []
+    app.state.outlet_results = []
     app.state.firebase = FirebaseStore.from_env()
     app.state.alert_monitor = AlertMonitor.from_env()
+    app.state.outlet_controller = OutletController.from_env()
     task = asyncio.create_task(poll_loop(app))
     try:
         yield
@@ -249,9 +305,10 @@ async def lifespan(app: FastAPI):
             await task
         except asyncio.CancelledError:
             pass
+        app.state.outlet_controller.cleanup()
 
 
-app = FastAPI(title="Sensor API", version="2.0.0", lifespan=lifespan)
+app = FastAPI(title="Sensor API", version="2.1.0", lifespan=lifespan)
 
 
 @app.get("/api/v1/sensor_data", response_model=SensorBundle)
@@ -264,4 +321,27 @@ async def sensor_data():
 @app.get("/api/v1/terrariums", response_model=list[TerrariumResponse])
 async def list_terrariums():
     terrariums = getattr(app.state, "terrariums", [])
-    return [_serialize_terrarium(terrarium) for terrarium in terrariums]
+    live_outlets = {
+        result.key: result for result in getattr(app.state, "outlet_results", [])
+    }
+    return [_serialize_terrarium(terrarium, live_outlets) for terrarium in terrariums]
+
+
+@app.get("/api/v1/outlets", response_model=list[OutletStatusResponse])
+async def list_outlets():
+    results = getattr(app.state, "outlet_results", [])
+    return [
+        OutletStatusResponse(
+            outlet_id=result.outlet_id,
+            terrarium_id=result.terrarium_id,
+            name=result.name,
+            type=result.outlet_type,
+            gpio=result.gpio,
+            sensor_id=result.sensor_id,
+            control_mode=result.control_mode,
+            actual_state=result.actual_state,
+            applied=result.applied,
+            reason=result.reason,
+        )
+        for result in results
+    ]

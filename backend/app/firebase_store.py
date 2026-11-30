@@ -10,10 +10,12 @@ from __future__ import annotations
 import logging
 import os
 import time
+from dataclasses import replace
 from datetime import datetime, timezone
 from typing import Any, Iterable, Sequence
 
 from .alerts import Alert
+from .control import OutletControlResult
 from .models import OutletConfig, SensorConfig, TerrariumConfig
 
 log = logging.getLogger("firebase")
@@ -185,7 +187,7 @@ class FirebaseStore:
             or "alerts"
         )
 
-        refresh_default = _env_float("FIREBASE_ALERT_THRESHOLDS_REFRESH_S", 60.0)
+        refresh_default = _env_float("FIREBASE_ALERT_THRESHOLDS_REFRESH_S", 10.0)
         config_refresh_s = _env_float("FIREBASE_CONFIG_REFRESH_S", refresh_default)
 
         options = dict(
@@ -438,8 +440,9 @@ class FirebaseStore:
         sensors: list[dict[str, Any]],
         timestamp: datetime,
         alerts: list[Alert] | None = None,
+        outlet_states: list[OutletControlResult] | None = None,
     ) -> bool:
-        """Upload sensor readings and alerts in the same Firestore batch.
+        """Upload sensor readings, alerts, and outlet actualState updates in one batch.
 
         Returns True if the Firestore batch committed (or there was nothing to
         write), False if uploads are disabled or all retry attempts failed.
@@ -448,22 +451,26 @@ class FirebaseStore:
             return False
 
         alerts = alerts or []
-        if not sensors and not alerts:
+        outlet_states = outlet_states or []
+        if not sensors and not alerts and not outlet_states:
             return True
 
         recorded_at = _as_utc(timestamp)
         for attempt in range(1, self._max_attempts + 1):
             try:
-                self._write_batch(sensors, recorded_at, alerts)
+                self._write_batch(sensors, recorded_at, alerts, outlet_states)
+                if outlet_states:
+                    self._update_cached_outlet_states(outlet_states)
                 return True
             except Exception:
                 if attempt >= self._max_attempts:
                     log.exception(
                         "Firebase upload failed after %d attempt(s); "
-                        "%d reading(s) and %d alert(s) dropped",
+                        "%d reading(s), %d alert(s), and %d outlet state(s) dropped",
                         attempt,
                         len(sensors),
                         len(alerts),
+                        len(outlet_states),
                     )
                     return False
 
@@ -484,6 +491,7 @@ class FirebaseStore:
         sensors: Iterable[dict[str, Any]],
         recorded_at: datetime,
         alerts: Iterable[Alert],
+        outlet_states: Iterable[OutletControlResult] = (),
     ) -> None:
         batch = self._client.batch()
         upload_time = self._server_timestamp
@@ -557,5 +565,46 @@ class FirebaseStore:
             )
             operations += 1
 
+        for outlet_state in outlet_states:
+            terrarium_id = outlet_state.terrarium_id.strip()
+            outlet_id = outlet_state.outlet_id.strip()
+            if not terrarium_id or not outlet_id:
+                continue
+            outlet_ref = (
+                terrariums_col.document(terrarium_id)
+                .collection(self._outlets_subcollection)
+                .document(outlet_id)
+            )
+            # Merge only actualState and timestamp so user-configured fields
+            # (gpio, desiredState, controlModeAuto, thresholds, etc.) stay intact.
+            batch.set(
+                outlet_ref,
+                {
+                    "actualState": outlet_state.actual_state,
+                    "updated_at": upload_time,
+                },
+                merge=True,
+            )
+            operations += 1
+
         if operations > 0:
             batch.commit()
+
+    def _update_cached_outlet_states(
+        self, outlet_states: Iterable[OutletControlResult]
+    ) -> None:
+        if self._terrariums is None:
+            return
+        by_key = {state.key: state.actual_state for state in outlet_states}
+        if not by_key:
+            return
+        updated_terrariums: list[TerrariumConfig] = []
+        for terrarium in self._terrariums:
+            updated_outlets = tuple(
+                replace(outlet, actual_state=by_key[outlet.key])
+                if outlet.key in by_key
+                else outlet
+                for outlet in terrarium.outlets
+            )
+            updated_terrariums.append(replace(terrarium, outlets=updated_outlets))
+        self._terrariums = updated_terrariums
