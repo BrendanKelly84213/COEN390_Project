@@ -6,6 +6,7 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
+import com.google.firebase.firestore.FieldValue
 
 // ---------------------------------------------------------
 // PHYSICAL OUTLET INVENTORY
@@ -20,7 +21,8 @@ data class AvailableOutlet(
     val physicalRow: Int = -1,
     val assignedTerrariumId: String = "",
     val actualState: Boolean = false,
-    val desiredState: Boolean = false
+    val desiredState: Boolean = false,
+    val gpio: Int = -1,
 )
 
 // ---------------------------------------------------------
@@ -32,6 +34,7 @@ data class TerrariumDevice(
     val name: String = "",
     val terrariumId: String = "",
     val type: String = "",
+    val gpio: Int = -1,
     val controlModeAuto: Boolean = false,
     val sensorId: String = "",
     val sensorThresholdLow: Double = 0.0,
@@ -240,7 +243,7 @@ class DeviceRepository(
         type: String = "",
         controlModeAuto: Boolean = false,
         onSuccess: () -> Unit = {},
-        onError: (Exception) -> Unit = {}
+        onError: (Exception) -> Unit = {},
     ) {
         if (outletId.isBlank() || terrariumId.isBlank()) {
             onError(IllegalArgumentException("Invalid device information."))
@@ -303,18 +306,33 @@ class DeviceRepository(
 
             val registeredName = inventory.getString("name") ?: name
             val registeredType = inventory.getString("type") ?: type
+            val physicalColumn =
+                (inventory.get("physical_column") as? Number)?.toInt() ?: -1
+
+            val physicalRow =
+                (inventory.get("physical_row") as? Number)?.toInt() ?: -1
+
+            val position = "$physicalColumn$physicalRow"
+
+            val gpio = gpioMap[position]
+                ?: throw IllegalStateException(
+                    "No GPIO mapping exists for position $position."
+                )
 
             if (registeredName.isBlank() || registeredType.isBlank()) {
                 throw IllegalStateException(
                     "The registered device is missing its name or type."
                 )
             }
-
             val deviceData = mapOf(
                 "outlet_id" to outletId,
                 "name" to registeredName,
                 "terrariumId" to terrariumId,
                 "type" to registeredType,
+                "gpio" to gpio,
+                "switchable" to (inventory.getBoolean("switchable") ?: true),
+                "actualState" to (inventory.getBoolean("actualState") ?: false),
+                "desiredState" to (inventory.getBoolean("desiredState") ?: false),
                 "controlModeAuto" to controlModeAuto,
                 "sensorId" to "",
                 "sensorThresholdLow" to 0.0,
@@ -325,7 +343,6 @@ class DeviceRepository(
                 "actualState" to false,
                 "userId" to uid
             )
-
             transaction.set(deviceReference, deviceData)
 
             transaction.update(
