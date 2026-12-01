@@ -16,12 +16,13 @@ data class AvailableOutlet(
     val name: String = "",
     val type: String = "",
     val switchable: Boolean = true,
-    val physicalColumn: Int = -1,
-    val physicalRow: Int = -1,
+    val physicalColumn: Int = 0,
+    val physicalRow: Int = 0,
     val assignedTerrariumId: String = "",
     val actualState: Boolean = false,
     val desiredState: Boolean = false,
-    val gpio: Int = -1,
+    val gpio: Int = 0,
+    val powerSource: String = "WALL"
 )
 
 // ---------------------------------------------------------
@@ -68,13 +69,33 @@ class DeviceRepository(
             .collection("outlets")
 
     // GPIO pins are fixed by the physical outlet position.
-    private fun gpioForOutlet(column: Int, row: Int): Int {
-        return when (column to row) {
-            1 to 0 -> 17
-            1 to 1 -> 19
-            2 to 0 -> 24
-            2 to 1 -> 25
-            else -> throw IllegalArgumentException("Invalid outlet position.")
+    private fun gpioForOutlet(
+        column: Int,
+        row: Int,
+        powerSource: String
+    ): Int {
+        return when (powerSource) {
+            "WALL" -> {
+                when (column to row) {
+                    1 to 0 -> 17
+                    1 to 1 -> 19
+                    2 to 0 -> 24
+                    2 to 1 -> 25
+                    else -> throw IllegalArgumentException("Invalid wall outlet position.")
+                }
+            }
+
+            "LOW_POWER" -> {
+                when (column to row) {
+                    1 to 0 -> 26
+                    2 to 0 -> 27
+                    3 to 0 -> 28
+                    4 to 0 -> 16
+                    else -> throw IllegalArgumentException("Invalid low-power outlet position.")
+                }
+            }
+
+            else -> throw IllegalArgumentException("Invalid power source.")
         }
     }
 
@@ -104,8 +125,9 @@ class DeviceRepository(
         type: String,
         column: Int,
         row: Int,
-        onSuccess: (String) -> Unit = {},
-        onError: (Exception) -> Unit = {}
+        powerSource: String = "WALL",
+        onSuccess: () -> Unit,
+        onError: (Exception) -> Unit
     ) {
         val uid = try {
             currentUserId()
@@ -124,18 +146,22 @@ class DeviceRepository(
             return
         }
 
-        if (column !in 1..2 || row !in 0..1) {
+        val validPosition = when (powerSource) {
+            "WALL" -> column in 1..2 && row in 0..1
+            "LOW_POWER" -> column in 1..4 && row == 0
+            else -> false
+        }
+
+        if (!validPosition) {
             onError(
-                IllegalArgumentException(
-                    "Select one of the four switchable outlet positions."
-                )
+                IllegalArgumentException("Invalid physical outlet position.")
             )
             return
         }
 
         val outletId = "outlet_${column}_${row}"
         val gpio = try {
-            gpioForOutlet(column, row)
+            gpioForOutlet(column, row, powerSource)
         } catch (e: Exception) {
             onError(e)
             return
@@ -152,6 +178,7 @@ class DeviceRepository(
             "physical_column" to column,
             "physical_row" to row,
             "gpio" to gpio,
+            "powerSource" to powerSource,
             "assigned_terrarium_id" to "",
             "actualState" to false,
             "desiredState" to false,
@@ -170,8 +197,8 @@ class DeviceRepository(
 
             transaction.set(outletReference, outletData)
             outletId
-        }.addOnSuccessListener { createdOutletId ->
-            onSuccess(createdOutletId)
+        }.addOnSuccessListener {
+            onSuccess()
         }.addOnFailureListener { exception ->
             onError(exception)
         }
@@ -199,6 +226,7 @@ class DeviceRepository(
                             name = document.getString("name") ?: "",
                             type = document.getString("type") ?: "",
                             switchable = document.getBoolean("switchable") ?: true,
+                            powerSource = document.getString("powerSource") ?: "WALL",
                             physicalColumn =
                                 (document.get("physical_column") as? Number)?.toInt()
                                     ?: -1,
@@ -255,6 +283,7 @@ class DeviceRepository(
     // ---------------------------------------------------------
     // ASSIGN A REGISTERED PHYSICAL OUTLET TO A TERRARIUM
     // ---------------------------------------------------------
+
 
     fun assignOutlet(
         outletId: String,
@@ -339,7 +368,14 @@ class DeviceRepository(
             val physicalRow =
                 (inventory.get("physical_row") as? Number)?.toInt() ?: -1
 
-            val gpio = gpioForOutlet(physicalColumn, physicalRow)
+            val powerSource =
+                inventory.getString("powerSource") ?: "WALL"
+
+            val gpio = gpioForOutlet(
+                physicalColumn,
+                physicalRow,
+                powerSource
+            )
 
             val deviceData = mutableMapOf<String, Any>(
                 "outlet_id" to outletId,
@@ -387,6 +423,7 @@ class DeviceRepository(
             onError(exception)
         }
     }
+
 
     // ---------------------------------------------------------
     // UPDATE DEVICE CONFIGURATION
