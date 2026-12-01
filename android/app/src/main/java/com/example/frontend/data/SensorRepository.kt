@@ -1,9 +1,15 @@
+
 package com.example.frontend.data
 
+import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.SetOptions
+import com.google.firebase.firestore.QuerySnapshot
+import com.google.android.gms.tasks.Tasks
 
 data class SensorThresholds(
     val minTemperature: Double,
@@ -12,19 +18,424 @@ data class SensorThresholds(
     val maxHumidity: Double
 )
 
+data class AvailableSensor(
+    val id: String,
+    val model: String,
+    val displayName: String,
+    val busId: String,
+    val i2cAddress: String,
+    val assignedTerrariumId: String
+)
+
 class SensorRepository(
-    private val firestore: FirebaseFirestore = FirebaseFirestore.getInstance()
+    private val firestore: FirebaseFirestore = FirebaseFirestore.getInstance(),
+    private val auth: FirebaseAuth = FirebaseAuth.getInstance()
 ) {
 
-    // Listen for the latest sensor readings
+    private val terrariumsCollection = firestore.collection("terrariums")
+
+    private fun currentUserId(): String {
+        return auth.currentUser?.uid
+            ?: throw IllegalStateException("You must be signed in to access sensors.")
+    }
+
+    private fun availableSensorsCollection() =
+        firestore.collection("users")
+            .document(currentUserId())
+            .collection("available_sensors")
+
+    private fun terrariumSensors(terrariumId: String) =
+        terrariumsCollection.document(terrariumId)
+            .collection(SENSORS_COLLECTION)
+
+    private fun verifyTerrariumOwner(
+        terrarium: DocumentSnapshot,
+        uid: String
+    ) {
+        if (!terrarium.exists()) {
+            throw IllegalStateException("The selected terrarium does not exist.")
+        }
+
+        if (terrarium.getString("userId") != uid) {
+            throw IllegalStateException(
+                "You do not have permission to access this terrarium."
+            )
+        }
+    }
+
+    // --------------------------------------------------
+    // REGISTER A PHYSICAL SENSOR
+    // --------------------------------------------------
+
+    fun addSensor(
+        model: String,
+        displayName: String,
+        column: Int,
+        row: Int,
+        onSuccess: (String) -> Unit,
+        onError: (Exception) -> Unit
+    ) {
+        val uid = try {
+            currentUserId()
+        } catch (e: Exception) {
+            onError(e)
+            return
+        }
+
+        if (column !in 0..3 || row !in 0..3) {
+            onError(IllegalArgumentException("Invalid sensor location."))
+            return
+        }
+
+        if (model.isBlank() || displayName.isBlank()) {
+            onError(
+                IllegalArgumentException("Please fill in all sensor information.")
+            )
+            return
+        }
+
+        val sensorId = "sensor_${column}${row}"
+        val busId = column.toString()
+        val i2cAddress = "0x${(0x44 + column).toString(16)}"
+
+        val sensorReference =
+            availableSensorsCollection().document(sensorId)
+
+        val sensorData = hashMapOf(
+            "display_name" to displayName.trim(),
+            "model" to model.trim(),
+            "bus_id" to busId,
+            "i2c_address" to i2cAddress,
+            "column" to column,
+            "row" to row,
+            "assigned_terrarium_id" to "",
+            "userId" to uid,
+            "created_at" to FieldValue.serverTimestamp()
+        )
+
+        firestore.runTransaction { transaction ->
+            val existingSensor = transaction.get(sensorReference)
+
+            if (existingSensor.exists()) {
+                throw IllegalStateException(
+                    "A sensor already exists at this matrix location."
+                )
+            }
+
+            transaction.set(sensorReference, sensorData)
+            sensorId
+        }.addOnSuccessListener { createdSensorId ->
+            onSuccess(createdSensorId)
+        }.addOnFailureListener { exception ->
+            onError(exception)
+        }
+    }
+
+    // --------------------------------------------------
+    // LISTEN TO ALL PHYSICAL SENSORS OWNED BY THIS USER
+    // --------------------------------------------------
+
+    fun listenToAvailableSensors(
+        onUpdate: (List<AvailableSensor>) -> Unit,
+        onError: (Exception) -> Unit
+    ): ListenerRegistration {
+        val collection = availableSensorsCollection()
+
+        return collection.addSnapshotListener { snapshot, error ->
+            if (error != null) {
+                onError(error)
+                return@addSnapshotListener
+            }
+
+            val sensors = snapshot?.documents
+                ?.mapNotNull { toAvailableSensor(it) }
+                ?: emptyList()
+
+            onUpdate(sensors)
+        }
+    }
+
+    // --------------------------------------------------
+    // LISTEN TO UNASSIGNED SENSORS OWNED BY THIS USER
+    // --------------------------------------------------
+
+    fun listenToUnassignedSensors(
+        onUpdate: (List<AvailableSensor>) -> Unit,
+        onError: (Exception) -> Unit
+    ): ListenerRegistration {
+        return availableSensorsCollection()
+            .whereEqualTo("assigned_terrarium_id", "")
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    onError(error)
+                    return@addSnapshotListener
+                }
+
+                val sensors = snapshot?.documents
+                    ?.mapNotNull { toAvailableSensor(it) }
+                    ?: emptyList()
+
+                onUpdate(sensors)
+            }
+    }
+
+    // --------------------------------------------------
+    // ASSIGN A PHYSICAL SENSOR TO A TERRARIUM
+    // --------------------------------------------------
+
+    fun assignSensorToTerrarium(
+        terrariumId: String,
+        sensorId: String,
+        onSuccess: () -> Unit = {},
+        onError: (Exception) -> Unit = {}
+    ) {
+        if (terrariumId.isBlank() || sensorId.isBlank()) {
+            onError(IllegalArgumentException("Invalid terrarium or sensor ID."))
+            return
+        }
+
+        val uid = try {
+            currentUserId()
+        } catch (e: Exception) {
+            onError(e)
+            return
+        }
+
+        val inventoryReference =
+            availableSensorsCollection().document(sensorId)
+
+        val terrariumReference =
+            terrariumsCollection.document(terrariumId)
+
+        val assignmentReference =
+            terrariumSensors(terrariumId).document(sensorId)
+
+        firestore.runTransaction { transaction ->
+            val inventory = transaction.get(inventoryReference)
+            val terrarium = transaction.get(terrariumReference)
+            val existingAssignment = transaction.get(assignmentReference)
+
+            verifyTerrariumOwner(terrarium, uid)
+
+            if (!inventory.exists()) {
+                throw IllegalStateException("This physical sensor is not registered.")
+            }
+
+            if (inventory.getString("userId") != uid) {
+                throw IllegalStateException(
+                    "This sensor does not belong to your account."
+                )
+            }
+
+            if (existingAssignment.exists()) {
+                throw IllegalStateException(
+                    "This sensor is already assigned to this terrarium."
+                )
+            }
+
+            val currentAssignment =
+                inventory.getString("assigned_terrarium_id") ?: ""
+
+            if (currentAssignment.isNotBlank()) {
+                throw IllegalStateException(
+                    "This sensor is already assigned to another terrarium."
+                )
+            }
+
+            val sensorData = hashMapOf(
+                "display_name" to (inventory.getString("display_name") ?: sensorId),
+                "model" to (inventory.getString("model") ?: ""),
+                "bus_id" to (inventory.getString("bus_id") ?: "0"),
+                "i2c_address" to (inventory.getString("i2c_address") ?: "Unknown"),
+                "type" to "humidity|temperature",
+                "userId" to uid,
+                "alert_thresholds" to mapOf(
+                    "min_temperature" to 0.0,
+                    "max_temperature" to 50.0,
+                    "min_humidity" to 0.0,
+                    "max_humidity" to 100.0
+                ),
+                "temperature_c" to 0.0,
+                "humidity_pct" to 0.0
+            )
+
+            transaction.set(assignmentReference, sensorData)
+
+            transaction.update(
+                inventoryReference,
+                "assigned_terrarium_id",
+                terrariumId
+            )
+
+            true
+        }.addOnSuccessListener {
+            onSuccess()
+        }.addOnFailureListener { exception ->
+            onError(exception)
+        }
+    }
+
+    // --------------------------------------------------
+    // REMOVE SENSOR FROM TERRARIUM
+    // Keeps the physical sensor registered.
+    // --------------------------------------------------
+
+    fun removeSensorFromTerrarium(
+        terrariumId: String,
+        sensorId: String,
+        onSuccess: () -> Unit = {},
+        onError: (Exception) -> Unit = {}
+    ) {
+        val uid = try {
+            currentUserId()
+        } catch (e: Exception) {
+            onError(e)
+            return
+        }
+
+        val terrariumReference = terrariumsCollection.document(terrariumId)
+        val inventoryReference =
+            availableSensorsCollection().document(sensorId)
+
+        val assignmentReference =
+            terrariumSensors(terrariumId).document(sensorId)
+
+        firestore.runTransaction { transaction ->
+            val terrarium = transaction.get(terrariumReference)
+            val inventory = transaction.get(inventoryReference)
+            val assignment = transaction.get(assignmentReference)
+
+            verifyTerrariumOwner(terrarium, uid)
+
+            if (inventory.exists() && inventory.getString("userId") != uid) {
+                throw IllegalStateException(
+                    "This sensor does not belong to your account."
+                )
+            }
+
+            if (assignment.exists()) {
+                if (assignment.getString("userId") != uid) {
+                    throw IllegalStateException(
+                        "You do not own this sensor assignment."
+                    )
+                }
+
+                transaction.delete(assignmentReference)
+            }
+
+            if (inventory.exists()) {
+                val currentAssignment =
+                    inventory.getString("assigned_terrarium_id") ?: ""
+
+                if (currentAssignment == terrariumId) {
+                    transaction.update(
+                        inventoryReference,
+                        "assigned_terrarium_id",
+                        ""
+                    )
+                }
+            }
+
+            true
+        }.addOnSuccessListener {
+            onSuccess()
+        }.addOnFailureListener { exception ->
+            onError(exception)
+        }
+    }
+
+    // --------------------------------------------------
+    // DELETE A PHYSICAL SENSOR
+    // --------------------------------------------------
+
+    fun deletePhysicalSensor(
+        sensorId: String,
+        onSuccess: () -> Unit = {},
+        onError: (Exception) -> Unit = {}
+    ) {
+        if (sensorId.isBlank()) {
+            onError(IllegalArgumentException("Invalid sensor ID."))
+            return
+        }
+
+        val uid = try {
+            currentUserId()
+        } catch (e: Exception) {
+            onError(e)
+            return
+        }
+
+        val inventoryReference =
+            availableSensorsCollection().document(sensorId)
+
+        firestore.runTransaction { transaction ->
+            val inventory = transaction.get(inventoryReference)
+
+            if (!inventory.exists()) {
+                throw IllegalStateException("This physical sensor is not registered.")
+            }
+
+            if (inventory.getString("userId") != uid) {
+                throw IllegalStateException(
+                    "This sensor does not belong to your account."
+                )
+            }
+
+            val assignedTerrariumId =
+                inventory.getString("assigned_terrarium_id") ?: ""
+
+            val terrariumReference =
+                if (assignedTerrariumId.isNotBlank()) {
+                    terrariumsCollection.document(assignedTerrariumId)
+                } else {
+                    null
+                }
+
+            val assignmentReference =
+                if (assignedTerrariumId.isNotBlank()) {
+                    terrariumSensors(assignedTerrariumId).document(sensorId)
+                } else {
+                    null
+                }
+
+            val terrarium = terrariumReference?.let {
+                transaction.get(it)
+            }
+
+            val assignment = assignmentReference?.let {
+                transaction.get(it)
+            }
+
+            if (terrarium != null) {
+                verifyTerrariumOwner(terrarium, uid)
+            }
+
+            if (assignment?.exists() == true && assignmentReference != null) {
+                transaction.delete(assignmentReference)
+            }
+
+            transaction.delete(inventoryReference)
+            true
+        }.addOnSuccessListener {
+            onSuccess()
+        }.addOnFailureListener { exception ->
+            onError(exception)
+        }
+    }
+
+    // --------------------------------------------------
+    // LISTEN TO SENSORS ACROSS THIS USER'S TERRARIUMS
+    // --------------------------------------------------
+
     fun listenToLatest(
         onUpdate: (List<SensorReading>) -> Unit,
         onError: (Exception) -> Unit
     ): ListenerRegistration {
+        val uid = currentUserId()
 
-        return firestore.collection(SENSORS_COLLECTION)
+        return firestore.collectionGroup(SENSORS_COLLECTION)
+            .whereEqualTo("userId", uid)
             .addSnapshotListener { snapshot, error ->
-
                 if (error != null) {
                     onError(error)
                     return@addSnapshotListener
@@ -38,42 +449,70 @@ class SensorRepository(
             }
     }
 
-    // Listen for historical measurements from a specific sensor
+    // --------------------------------------------------
+    // LISTEN TO SENSOR HISTORY
+    // --------------------------------------------------
+
     fun listenToHistory(
+        terrariumId: String,
         sensorId: String,
         onUpdate: (List<Measurement>) -> Unit,
         onError: (Exception) -> Unit
     ): ListenerRegistration {
-
-        return firestore.collection(SENSORS_COLLECTION)
+        return terrariumsCollection
+            .document(terrariumId)
+            .collection(SENSORS_COLLECTION)
             .document(sensorId)
             .collection(MEASUREMENTS_SUBCOLLECTION)
             .orderBy("timestamp", Query.Direction.DESCENDING)
             .limit(DEFAULT_HISTORY_LIMIT)
             .addSnapshotListener { snapshot, error ->
-
                 if (error != null) {
                     onError(error)
                     return@addSnapshotListener
                 }
 
                 val measurements = snapshot?.documents
-                    ?.mapNotNull { toMeasurement(it) }
+                    ?.map { toMeasurement(it) }
                     ?: emptyList()
 
                 onUpdate(measurements)
             }
     }
 
-    // Listen for alerts
+    // --------------------------------------------------
+    // LISTEN TO THIS USER'S ALERTS
+    // Alert documents must include userId.
+    // --------------------------------------------------
+
     fun listenToAlerts(
         onUpdate: (List<SensorAlert>) -> Unit,
         onError: (Exception) -> Unit
     ): ListenerRegistration {
 
-        return firestore.collection(ALERTS_COLLECTION)
-            .orderBy("timestamp", Query.Direction.DESCENDING)
-            .limit(DEFAULT_ALERT_LIMIT)
+        val uid = currentUserId()
+
+        val lock = Any()
+
+        val childListeners = mutableMapOf<String, ListenerRegistration>()
+        val alertsByTerrarium = mutableMapOf<String, List<SensorAlert>>()
+        val terrariumNames = mutableMapOf<String, String>()
+
+        fun publishAlerts() {
+            val combinedAlerts = synchronized(lock) {
+                alertsByTerrarium.values
+                    .flatten()
+                    .sortedByDescending {
+                        it.recordedAt?.time ?: 0L
+                    }
+                    .take(DEFAULT_ALERT_LIMIT.toInt())
+            }
+
+            onUpdate(combinedAlerts)
+        }
+
+        val terrariumListener = terrariumsCollection
+            .whereEqualTo("userId", uid)
             .addSnapshotListener { snapshot, error ->
 
                 if (error != null) {
@@ -81,45 +520,142 @@ class SensorRepository(
                     return@addSnapshotListener
                 }
 
-                val alerts = snapshot?.documents
-                    ?.mapNotNull { toSensorAlert(it) }
-                    ?: emptyList()
+                val terrariumDocuments = snapshot?.documents ?: emptyList()
 
-                onUpdate(alerts)
+                val activeTerrariumIds =
+                    terrariumDocuments.map { it.id }.toSet()
+
+                synchronized(lock) {
+
+                    // Remove listeners for deleted or inaccessible terrariums.
+                    val removedIds = childListeners.keys
+                        .filter { it !in activeTerrariumIds }
+
+                    removedIds.forEach { terrariumId ->
+                        childListeners.remove(terrariumId)?.remove()
+                        alertsByTerrarium.remove(terrariumId)
+                        terrariumNames.remove(terrariumId)
+                    }
+
+                    // Listen to the alerts subcollection of each terrarium.
+                    terrariumDocuments.forEach { terrariumDocument ->
+
+                        val terrariumId = terrariumDocument.id
+
+                        val terrariumName =
+                            terrariumDocument.getString("name")
+                                ?: terrariumId
+
+                        terrariumNames[terrariumId] = terrariumName
+
+                        if (!childListeners.containsKey(terrariumId)) {
+
+                            val listener = terrariumDocument.reference
+                                .collection(ALERTS_COLLECTION)
+                                .orderBy(
+                                    "timestamp",
+                                    Query.Direction.DESCENDING
+                                )
+                                .limit(DEFAULT_ALERT_LIMIT)
+                                .addSnapshotListener { alertSnapshot, alertError ->
+
+                                    if (alertError != null) {
+                                        onError(alertError)
+                                        return@addSnapshotListener
+                                    }
+
+                                    val alerts = alertSnapshot?.documents
+                                        ?.mapNotNull { document ->
+                                            toSensorAlert(
+                                                document = document,
+                                                terrariumId = terrariumId,
+                                                terrariumName = terrariumName
+                                            )
+                                        }
+                                        ?: emptyList()
+
+                                    synchronized(lock) {
+                                        alertsByTerrarium[terrariumId] = alerts
+                                    }
+
+                                    publishAlerts()
+                                }
+
+                            childListeners[terrariumId] = listener
+                        }
+                    }
+                }
+
+                publishAlerts()
             }
+
+        // Removing this registration also removes all child listeners.
+        return object : ListenerRegistration {
+
+            override fun remove() {
+
+                terrariumListener.remove()
+
+                synchronized(lock) {
+                    childListeners.values.forEach { it.remove() }
+
+                    childListeners.clear()
+                    alertsByTerrarium.clear()
+                    terrariumNames.clear()
+                }
+            }
+        }
     }
 
+    // --------------------------------------------------
+    // CONVERT AVAILABLE SENSOR DOCUMENT
+    // --------------------------------------------------
+
+    private fun toAvailableSensor(
+        document: DocumentSnapshot
+    ): AvailableSensor? {
+        return AvailableSensor(
+            id = document.id,
+            model = document.getString("model") ?: "",
+            displayName = document.getString("display_name") ?: "",
+            busId = document.getString("bus_id") ?: "0",
+            i2cAddress = document.getString("i2c_address") ?: "Unknown",
+            assignedTerrariumId =
+                document.getString("assigned_terrarium_id") ?: ""
+        )
+    }
+
+    // --------------------------------------------------
+    // CONVERT FIRESTORE SENSOR DOCUMENT
+    // --------------------------------------------------
 
     private fun toSensorReading(
         document: DocumentSnapshot
     ): SensorReading? {
+        val terrariumId =
+            document.reference.parent.parent?.id ?: return null
 
         return SensorReading(
             id = document.id,
-
-            // Empty string means the sensor is not assigned
-            // to any terrarium yet.
-            terrariumId = document.getString("terrarium_id") ?: "",
-
-            busNum = document.getLong("bus_num")?.toInt() ?: 1,
-            address = document.getString("address") ?: "Unknown",
-
-            // These default to 0.0 until the sensor sends readings.
+            terrariumId = terrariumId,
+            busNum = document.getString("bus_id")?.toIntOrNull()
+                ?: (document.get("bus_id") as? Number)?.toInt()
+                ?: 0,
+            address = document.getString("i2c_address") ?: "Unknown",
             temperatureC = doubleField(document, "temperature_c"),
             humidityPct = doubleField(document, "humidity_pct"),
-
             recordedAt = document.getTimestamp("timestamp")?.toDate(),
-
             displayName = document.getString("display_name") ?: ""
         )
     }
 
+    // --------------------------------------------------
+    // CONVERT FIRESTORE MEASUREMENT
+    // --------------------------------------------------
 
-    // Convert a Firestore measurement document into Measurement
     private fun toMeasurement(
         document: DocumentSnapshot
     ): Measurement {
-
         return Measurement(
             id = document.id,
             temperatureC = doubleField(document, "temperature_c"),
@@ -128,16 +664,21 @@ class SensorRepository(
         )
     }
 
-    // Convert a Firestore alert document into SensorAlert
+    // --------------------------------------------------
+    // CONVERT FIRESTORE ALERT
+    // --------------------------------------------------
+
     private fun toSensorAlert(
-        document: DocumentSnapshot
+        document: DocumentSnapshot,
+        terrariumId: String,
+        terrariumName: String
     ): SensorAlert? {
 
         val type = document.getString("type") ?: return null
         val condition = document.getString("condition") ?: return null
 
-        val value = document.getDouble("value") ?: return null
-        val threshold = document.getDouble("threshold") ?: return null
+        val value = doubleFieldOrNull(document, "value") ?: return null
+        val threshold = doubleFieldOrNull(document, "threshold") ?: return null
 
         return SensorAlert(
             id = document.id,
@@ -151,144 +692,148 @@ class SensorRepository(
             recordedAt = (
                     document.getTimestamp("timestamp")
                         ?: document.getTimestamp("created_at")
-                    )?.toDate()
+                    )?.toDate(),
+            terrariumId = terrariumId,
+            terrariumName = terrariumName,
+            sensorName = document.getString("sensor_name") ?: "Unknown Sensor"
         )
     }
 
-    // Update the user-defined name of a sensor
+    // --------------------------------------------------
+    // RENAME SENSOR
+    // --------------------------------------------------
+
     fun renameSensor(
+        terrariumId: String,
         sensorId: String,
         newName: String,
         onSuccess: () -> Unit = {},
         onError: (Exception) -> Unit = {}
     ) {
-        firestore.collection(SENSORS_COLLECTION)
-            .document(sensorId)
-            .update("display_name", newName.trim())
-            .addOnSuccessListener {
-                onSuccess()
-            }
-            .addOnFailureListener { exception ->
-                onError(exception)
-            }
-    }
+        val trimmedName = newName.trim()
 
-    // Safely retrieve numeric Firestore fields
-    private fun doubleField(
-        document: DocumentSnapshot,
-        field: String
-    ): Double {
-
-        return document.getDouble(field)
-            ?: document.getLong(field)?.toDouble()
-            ?: 0.0
-    }
-
-    // Assign selected sensors to a terrarium
-    fun assignSensorsToTerrarium(
-        sensorIds: List<String>,
-        terrariumId: String,
-        onSuccess: () -> Unit,
-        onError: (Exception) -> Unit
-    ) {
-        val batch = firestore.batch()
-
-        sensorIds.forEach { sensorId ->
-
-            val sensorReference = firestore
-                .collection(SENSORS_COLLECTION)
-                .document(sensorId)
-
-            batch.update(
-                sensorReference,
-                "terrarium_id",
-                terrariumId
-            )
+        if (trimmedName.isBlank()) {
+            onError(IllegalArgumentException("Sensor name cannot be empty."))
+            return
         }
 
-        batch.commit()
-            .addOnSuccessListener {
-                onSuccess()
+        val uid = try {
+            currentUserId()
+        } catch (e: Exception) {
+            onError(e)
+            return
+        }
+
+        val terrariumReference = terrariumsCollection.document(terrariumId)
+        val assignmentReference = terrariumSensors(terrariumId).document(sensorId)
+        val inventoryReference = availableSensorsCollection().document(sensorId)
+
+        firestore.runTransaction { transaction ->
+            val terrarium = transaction.get(terrariumReference)
+            val assignment = transaction.get(assignmentReference)
+            val inventory = transaction.get(inventoryReference)
+
+            verifyTerrariumOwner(terrarium, uid)
+
+            if (!assignment.exists() || !inventory.exists()) {
+                throw IllegalStateException("This sensor is no longer available.")
             }
-            .addOnFailureListener { exception ->
-                onError(exception)
+
+            if (inventory.getString("userId") != uid) {
+                throw IllegalStateException("You do not own this sensor.")
             }
+
+            transaction.update(assignmentReference, "display_name", trimmedName)
+            transaction.update(inventoryReference, "display_name", trimmedName)
+            true
+        }.addOnSuccessListener {
+            onSuccess()
+        }.addOnFailureListener { exception ->
+            onError(exception)
+        }
     }
 
-    // Remove a sensor from its assigned terrarium
-    fun removeSensorFromTerrarium(
-        sensorId: String,
-        onSuccess: () -> Unit,
-        onError: (Exception) -> Unit
-    ) {
-        firestore.collection(SENSORS_COLLECTION)
-            .document(sensorId)
-            .update("terrarium_id", "")
-            .addOnSuccessListener {
-                onSuccess()
-            }
-            .addOnFailureListener { exception ->
-                onError(exception)
-            }
-    }
+    // --------------------------------------------------
+    // SAVE SENSOR ALERT THRESHOLDS
+    // --------------------------------------------------
 
-
-    // Save threshold settings for a sensor
     fun saveSensorSettings(
+        terrariumId: String,
         sensorId: String,
         settings: SensorThresholds,
         onSuccess: () -> Unit = {},
         onError: (Exception) -> Unit = {}
     ) {
-        val updates = mapOf(
-            "settings.minTemperature" to settings.minTemperature,
-            "settings.maxTemperature" to settings.maxTemperature,
-            "settings.minHumidity" to settings.minHumidity,
-            "settings.maxHumidity" to settings.maxHumidity
-        )
+        val uid = try {
+            currentUserId()
+        } catch (e: Exception) {
+            onError(e)
+            return
+        }
 
-        firestore.collection(SENSORS_COLLECTION)
-            .document(sensorId)
-            .update(updates)
-            .addOnSuccessListener {
-                onSuccess()
+        val terrariumReference = terrariumsCollection.document(terrariumId)
+        val sensorReference = terrariumSensors(terrariumId).document(sensorId)
+
+        firestore.runTransaction { transaction ->
+            val terrarium = transaction.get(terrariumReference)
+            val sensor = transaction.get(sensorReference)
+
+            verifyTerrariumOwner(terrarium, uid)
+
+            if (!sensor.exists() || sensor.getString("userId") != uid) {
+                throw IllegalStateException("This sensor is not assigned to your account.")
             }
-            .addOnFailureListener { exception ->
-                onError(exception)
-            }
+
+            transaction.update(
+                sensorReference,
+                mapOf(
+                    "alert_thresholds.min_temperature" to settings.minTemperature,
+                    "alert_thresholds.max_temperature" to settings.maxTemperature,
+                    "alert_thresholds.min_humidity" to settings.minHumidity,
+                    "alert_thresholds.max_humidity" to settings.maxHumidity
+                )
+            )
+            true
+        }.addOnSuccessListener {
+            onSuccess()
+        }.addOnFailureListener { exception ->
+            onError(exception)
+        }
     }
 
-    // Listen for threshold settings from a specific sensor
+    // --------------------------------------------------
+    // LISTEN TO SENSOR ALERT THRESHOLDS
+    // --------------------------------------------------
+
     fun listenToSensorSettings(
+        terrariumId: String,
         sensorId: String,
         onUpdate: (SensorThresholds?) -> Unit,
         onError: (Exception) -> Unit
     ): ListenerRegistration {
-
-        return firestore.collection(SENSORS_COLLECTION)
+        return terrariumSensors(terrariumId)
             .document(sensorId)
             .addSnapshotListener { snapshot, error ->
-
                 if (error != null) {
                     onError(error)
                     return@addSnapshotListener
                 }
 
-                val settings = snapshot?.get("settings") as? Map<*, *>
+                val thresholds =
+                    snapshot?.get("alert_thresholds") as? Map<*, *>
 
-                if (settings == null) {
+                if (thresholds == null) {
                     onUpdate(null)
                     return@addSnapshotListener
                 }
 
-                fun getNumber(key: String): Double? {
-                    return (settings[key] as? Number)?.toDouble()
-                }
+                fun getNumber(key: String): Double? =
+                    (thresholds[key] as? Number)?.toDouble()
 
-                val minTemp = getNumber("minTemperature")
-                val maxTemp = getNumber("maxTemperature")
-                val minHum = getNumber("minHumidity")
-                val maxHum = getNumber("maxHumidity")
+                val minTemp = getNumber("min_temperature")
+                val maxTemp = getNumber("max_temperature")
+                val minHum = getNumber("min_humidity")
+                val maxHum = getNumber("max_humidity")
 
                 if (
                     minTemp != null &&
@@ -310,9 +855,202 @@ class SensorRepository(
             }
     }
 
+    // --------------------------------------------------
+    // DELETE / UNASSIGN SENSOR
+    // --------------------------------------------------
+
+    fun deleteSensor(
+        terrariumId: String,
+        sensorId: String,
+        onSuccess: () -> Unit,
+        onError: (Exception) -> Unit
+    ) {
+        removeSensorFromTerrarium(
+            terrariumId = terrariumId,
+            sensorId = sensorId,
+            onSuccess = onSuccess,
+            onError = onError
+        )
+    }
+
+
+// --------------------------------------------------
+// LISTEN TO THE USER'S ALERT PREFERENCE
+// Defaults to enabled for existing users.
+// --------------------------------------------------
+
+    fun listenToAlertPreference(
+        onUpdate: (Boolean) -> Unit,
+        onError: (Exception) -> Unit
+    ): ListenerRegistration {
+        val uid = currentUserId()
+
+        return firestore.collection("users")
+            .document(uid)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    onError(error)
+                    return@addSnapshotListener
+                }
+
+                // If the field has not been saved yet, alerts are enabled.
+                val enabled = snapshot?.getBoolean("alertsEnabled") ?: true
+                onUpdate(enabled)
+            }
+    }
+
+// --------------------------------------------------
+// ENABLE OR DISABLE ALERTS
+// Disabling alerts also deletes all existing alerts.
+// --------------------------------------------------
+
+    fun setAlertsEnabled(
+        enabled: Boolean,
+        onSuccess: () -> Unit = {},
+        onError: (Exception) -> Unit = {}
+    ) {
+        val uid = try {
+            currentUserId()
+        } catch (e: Exception) {
+            onError(e)
+            return
+        }
+
+        firestore.collection("users")
+            .document(uid)
+            .set(
+                mapOf("alertsEnabled" to enabled),
+                SetOptions.merge()
+            )
+            .addOnSuccessListener {
+                if (enabled) {
+                    onSuccess()
+                } else {
+                    deleteAllUserAlerts(
+                        uid = uid,
+                        onSuccess = onSuccess,
+                        onError = onError
+                    )
+                }
+            }
+            .addOnFailureListener { onError(it) }
+    }
+
+// --------------------------------------------------
+// DELETE ALL ALERTS FROM ALL OWNED TERRARIUMS
+// --------------------------------------------------
+
+    private fun deleteAllUserAlerts(
+        uid: String,
+        onSuccess: () -> Unit,
+        onError: (Exception) -> Unit
+    ) {
+        terrariumsCollection
+            .whereEqualTo("userId", uid)
+            .get()
+            .addOnSuccessListener { terrariums ->
+
+                val alertQueries = terrariums.documents.map { terrarium ->
+                    terrarium.reference
+                        .collection(ALERTS_COLLECTION)
+                        .get()
+                }
+
+                Tasks.whenAllSuccess<QuerySnapshot>(alertQueries)
+                    .addOnSuccessListener { snapshots ->
+
+                        val alertReferences = snapshots.flatMap { snapshot ->
+                            snapshot.documents.map { it.reference }
+                        }
+
+                        if (alertReferences.isEmpty()) {
+                            onSuccess()
+                            return@addOnSuccessListener
+                        }
+
+                        // Firestore batches support at most 500 operations.
+                        val batches = alertReferences.chunked(450).map { chunk ->
+                            firestore.batch().also { batch ->
+                                chunk.forEach { reference ->
+                                    batch.delete(reference)
+                                }
+                            }
+                        }
+
+                        val commitTasks = batches.map { it.commit() }
+
+                        Tasks.whenAll(commitTasks)
+                            .addOnSuccessListener {
+                                onSuccess()
+                            }
+                            .addOnFailureListener { onError(it) }
+                    }
+                    .addOnFailureListener { onError(it) }
+            }
+            .addOnFailureListener { onError(it) }
+    }
+
+// --------------------------------------------------
+// DELETE ONE ALERT
+// --------------------------------------------------
+
+    fun deleteAlert(
+        terrariumId: String,
+        alertId: String,
+        onSuccess: () -> Unit = {},
+        onError: (Exception) -> Unit = {}
+    ) {
+        if (terrariumId.isBlank() || alertId.isBlank()) {
+            onError(IllegalArgumentException("Invalid alert or terrarium ID."))
+            return
+        }
+
+        val uid = try {
+            currentUserId()
+        } catch (e: Exception) {
+            onError(e)
+            return
+        }
+
+        val terrariumReference = terrariumsCollection.document(terrariumId)
+        val alertReference = terrariumReference
+            .collection(ALERTS_COLLECTION)
+            .document(alertId)
+
+        terrariumReference.get()
+            .addOnSuccessListener { terrarium ->
+                if (!terrarium.exists() || terrarium.getString("userId") != uid) {
+                    onError(IllegalStateException("You do not own this terrarium."))
+                    return@addOnSuccessListener
+                }
+
+                alertReference.delete()
+                    .addOnSuccessListener { onSuccess() }
+                    .addOnFailureListener { onError(it) }
+            }
+            .addOnFailureListener { onError(it) }
+    }
+
+
+    // --------------------------------------------------
+    // HELPER FUNCTIONS
+    // --------------------------------------------------
+
+    private fun doubleField(
+        document: DocumentSnapshot,
+        field: String
+    ): Double {
+        return doubleFieldOrNull(document, field) ?: 0.0
+    }
+
+    private fun doubleFieldOrNull(
+        document: DocumentSnapshot,
+        field: String
+    ): Double? {
+        return (document.get(field) as? Number)?.toDouble()
+    }
 
     companion object {
-
         private const val SENSORS_COLLECTION = "sensors"
         private const val MEASUREMENTS_SUBCOLLECTION = "measurements"
         private const val ALERTS_COLLECTION = "alerts"
@@ -327,4 +1065,3 @@ class SensorRepository(
         }
     }
 }
-
