@@ -22,7 +22,7 @@ import com.example.frontend.screens.SetupScreen
 import com.example.frontend.screens.SettingsScreen
 import com.example.frontend.screens.LoginScreen
 import com.example.frontend.screens.SignUpScreen
-
+import com.example.frontend.screens.ForgotPasswordScreen
 import com.google.firebase.auth.FirebaseAuth
 
 @Composable
@@ -73,7 +73,12 @@ fun AppNavigation() {
     val currentRoute = backStackEntry?.destination?.route
 
     val showBottomBar = currentRoute != null &&
-            currentRoute !in listOf("auth_loading", "login", "signup")
+            currentRoute !in listOf(
+        "auth_loading",
+        "login",
+        "signup",
+        "forgot_password"
+    )
 
     val openTerrarium: (String) -> Unit = { terrariumId ->
         navController.navigate("terrarium/${Uri.encode(terrariumId)}") {
@@ -144,6 +149,11 @@ fun AppNavigation() {
                         loginError = null
                         signUpError = null
                         navController.navigate("signup")
+                    },
+
+                    onForgotPasswordClick = {
+                        loginError = null
+                        navController.navigate("forgot_password")
                     },
 
                     onLoginClick = { email, password ->
@@ -306,6 +316,17 @@ fun AppNavigation() {
                     },
 
                     onTerrariumClick = openTerrarium
+                )
+            }
+
+            composable("forgot_password") {
+                ForgotPasswordScreen(
+                    onBackClick = {
+                        navController.popBackStack()
+                    },
+                    onResetPasswordClick = { email ->
+                        // We'll connect Firebase here.
+                    }
                 )
             }
 
