@@ -27,8 +27,9 @@ private val SettingsCardColor = Color(0xFFF5F7F4)
 @Composable
 fun SettingsScreen(
     onLogoutClick: () -> Unit = {},
-    onTerrariumClick: (String) -> Unit = {}
-) {
+    onTerrariumClick: (String) -> Unit = {},
+    onApplicationInfoClick: () -> Unit = {}
+){
     val auth = remember { FirebaseAuth.getInstance() }
     val userRepository = remember { UserRepository() }
 
@@ -227,11 +228,13 @@ fun SettingsScreen(
                     description = "View application version and information",
                     buttonText = "View"
                 ) {
-                    // Application information can be added later.
+                    onApplicationInfoClick()
                 }
             }
 
             Spacer(modifier = Modifier.height(8.dp))
+
+
         }
     }
 
@@ -729,6 +732,7 @@ private fun SettingsAction(
                 text = buttonText,
                 color = SettingsGreen
             )
+
         }
     }
 }

@@ -24,6 +24,7 @@ import com.example.frontend.screens.LoginScreen
 import com.example.frontend.screens.SignUpScreen
 import com.example.frontend.screens.ForgotPasswordScreen
 import com.google.firebase.auth.FirebaseAuth
+import com.example.frontend.screens.ApplicationInfoScreen
 
 @Composable
 fun AppNavigation() {
@@ -322,6 +323,15 @@ fun AppNavigation() {
                 )
             }
 
+            composable("application_info") {
+                ApplicationInfoScreen(
+                    onBackClick = {
+                        navController.popBackStack()
+                    },
+                    onTerrariumClick = openTerrarium
+                )
+            }
+
             composable("forgot_password") {
 
                 ForgotPasswordScreen(
@@ -359,13 +369,23 @@ fun AppNavigation() {
                 )
             }
 
+            composable("application_info") {
+                ApplicationInfoScreen(
+                    onBackClick = {
+                        navController.popBackStack()
+                    },
+                    onTerrariumClick = openTerrarium
+                )
+            }
+
             // SETTINGS
             composable("settings") {
-
                 SettingsScreen(
                     onLogoutClick = {
                         authRepository.signOut()
-                        // AuthStateListener redirects to login.
+                    },
+                    onApplicationInfoClick = {
+                        navController.navigate("application_info")
                     }
                 )
             }

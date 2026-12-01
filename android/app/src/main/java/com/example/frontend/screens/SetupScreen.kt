@@ -479,28 +479,38 @@ fun SetupScreen(
 
     // ADD PHYSICAL DEVICE DIALOG
 
-    if (showAddDeviceDialog) {
-        AddPhysicalDeviceDialog(
-            registeredOutlets = switchableOutlets,
+// ADD SENSOR DIALOG
+
+    if (showAddSensorDialog) {
+        AddSensorDialog(
+            registeredSensors = sensors,
             onDismiss = {
-                showAddDeviceDialog = false
+                showAddSensorDialog = false
             },
-            onAdd = { name, type, column, row ->
-                deviceRepository.addPhysicalOutlet(
-                    name = name,
-                    type = type,
+            onAdd = { model, displayName, column, row ->
+                sensorRepository?.addSensor(
+                    model = model,
+                    displayName = displayName,
+                    //type = "terrarium",
                     column = column,
                     row = row,
-                    onSuccess = { outletId ->
-                        Log.d("SetupScreen", "Registered physical device: $outletId")
-                        showAddDeviceDialog = false
+                    onSuccess = { sensorId ->
+                        Log.d(
+                            "SetupScreen",
+                            "Registered physical sensor: $sensorId"
+                        )
+
+                        showAddSensorDialog = false
                         errorMessage = null
-                        devicesExpanded = true
+                        sensorsExpanded = true
                     },
-                    onError = {
-                        errorMessage = it.message ?: "Unable to register physical device."
+                    onError = { exception ->
+                        errorMessage = exception.message
+                            ?: "Unable to register physical sensor."
                     }
-                )
+                ) ?: run {
+                    errorMessage = "Sensor repository is unavailable."
+                }
             }
         )
     }
@@ -1085,12 +1095,14 @@ private fun AddSensorDialog(
     onAdd: (String, String, Int, Int) -> Unit
 ) {
     var sensorName by remember { mutableStateOf("") }
-    var sensorModel by remember { mutableStateOf("") }
     var selectedColumn by remember { mutableIntStateOf(-1) }
     var selectedRow by remember { mutableIntStateOf(-1) }
     var validationError by remember { mutableStateOf<String?>(null) }
     var sensorNameLimitWarning by remember { mutableStateOf(false) }
-    var sensorModelLimitWarning by remember { mutableStateOf(false) }
+    var sensorModel by remember { mutableStateOf("") }
+    var modelExpanded by remember { mutableStateOf(false) }
+
+    val sensorModels = listOf("SHT31")
 
     val i2cAddress = if (selectedColumn >= 0) {
         "0x${(0x44 + selectedColumn).toString(16)}"
@@ -1169,33 +1181,49 @@ private fun AddSensorDialog(
                     )
                 }
 
-                OutlinedTextField(
-                    value = sensorModel,
-                    onValueChange = { newValue ->
-                        if (newValue.length <= 30) {
-                            sensorModel = newValue
-                            validationError = null
-                        } else {
-                            sensorModelLimitWarning = true
-                        }
+                // SENSOR MODEL DROPDOWN
+
+                ExposedDropdownMenuBox(
+                    expanded = modelExpanded,
+                    onExpandedChange = {
+                        modelExpanded = !modelExpanded
                     },
-                    label = { Text("Sensor Model") },
-                    placeholder = { Text("e.g. SHT31") },
-                    singleLine = true,
                     modifier = Modifier.fillMaxWidth()
-                )
-
-                if (sensorModelLimitWarning) {
-                    LaunchedEffect(sensorModelLimitWarning) {
-                        delay(2000)
-                        sensorModelLimitWarning = false
-                    }
-
-                    Text(
-                        "Maximum of 30 characters.",
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodySmall
+                ) {
+                    OutlinedTextField(
+                        value = sensorModel,
+                        onValueChange = {},
+                        readOnly = true,
+                        label = { Text("Sensor Model") },
+                        placeholder = { Text("Select a sensor model") },
+                        trailingIcon = {
+                            ExposedDropdownMenuDefaults.TrailingIcon(
+                                expanded = modelExpanded
+                            )
+                        },
+                        modifier = Modifier
+                            .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable)
+                            .fillMaxWidth(),
+                        isError = validationError == "Select a sensor model."
                     )
+
+                    ExposedDropdownMenu(
+                        expanded = modelExpanded,
+                        onDismissRequest = {
+                            modelExpanded = false
+                        }
+                    ) {
+                        sensorModels.forEach { model ->
+                            DropdownMenuItem(
+                                text = { Text(model) },
+                                onClick = {
+                                    sensorModel = model
+                                    validationError = null
+                                    modelExpanded = false
+                                }
+                            )
+                        }
+                    }
                 }
 
                 HorizontalDivider()
@@ -1219,8 +1247,11 @@ private fun AddSensorDialog(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         repeat(4) { column ->
-                            val selected = selectedColumn == column && selectedRow == row
-                            val isOccupied = (column to row) in occupiedPositions
+                            val selected =
+                                selectedColumn == column && selectedRow == row
+
+                            val isOccupied =
+                                (column to row) in occupiedPositions
 
                             Button(
                                 onClick = {
@@ -1258,6 +1289,7 @@ private fun AddSensorDialog(
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.Bold
                                     )
+
                                     Text(
                                         when {
                                             isOccupied -> "Registered"
@@ -1275,7 +1307,9 @@ private fun AddSensorDialog(
                 HorizontalDivider()
 
                 Card(
-                    colors = CardDefaults.cardColors(containerColor = SetupCardColor),
+                    colors = CardDefaults.cardColors(
+                        containerColor = SetupCardColor
+                    ),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -1284,7 +1318,8 @@ private fun AddSensorDialog(
                     ) {
                         Text(
                             "Bus Number: ${
-                                if (selectedColumn >= 0) selectedColumn else "Not selected"
+                                if (selectedColumn >= 0) selectedColumn
+                                else "Not selected"
                             }"
                         )
 
@@ -1328,7 +1363,7 @@ private fun AddSensorDialog(
                         }
 
                         sensorModel.isBlank() -> {
-                            validationError = "Enter the sensor model."
+                            validationError = "Select a sensor model."
                         }
 
                         selectedColumn !in 0..3 || selectedRow !in 0..3 -> {
@@ -1336,7 +1371,8 @@ private fun AddSensorDialog(
                         }
 
                         (selectedColumn to selectedRow) in occupiedPositions -> {
-                            validationError = "That physical port is already registered."
+                            validationError =
+                                "That physical port is already registered."
                         }
 
                         else -> {
