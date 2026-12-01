@@ -291,8 +291,18 @@ a specific sensor or force a specific reading.
   `measurements`).
 - `FIREBASE_ALERTS_SUBCOLLECTION` - alerts subcollection under each terrarium
   (default: `alerts`).
-- `FIREBASE_CONFIG_REFRESH_S` - how often to re-read terrariums, sensors,
-  outlets, and alert thresholds from Firestore, in seconds (default: `10`).
+- `FIREBASE_USE_LISTENERS` - `true` by default; uses Firestore real-time
+  `on_snapshot` listeners for terrariums, sensors, and outlets instead of
+  polling Firestore on a timer (set `false` to fall back to polling).
+- `FIREBASE_LATEST_UPLOAD_INTERVAL_S` - minimum seconds between latest-reading
+  writes to `terrariums/{id}/sensors/{id}` per sensor (default: `30`). Local
+  I2C polling, GPIO control, alerts, and outlet `actualState` updates still run
+  immediately at `POLL_INTERVAL_S`.
+- `FIREBASE_HISTORY_UPLOAD_INTERVAL_S` - minimum seconds between historical
+  writes to `terrariums/{id}/sensors/{id}/measurements` per sensor (default:
+  `300` / 5 minutes).
+- `FIREBASE_CONFIG_REFRESH_S` - polling fallback interval when
+  `FIREBASE_USE_LISTENERS=false`, in seconds (default: `60`).
 - `ALERT_REPEAT_S` - how often to repeat an alert while a condition persists, in
   seconds (default: `300`).
 - `FIREBASE_MAX_ATTEMPTS` - upload attempts per poll (default: `3`).

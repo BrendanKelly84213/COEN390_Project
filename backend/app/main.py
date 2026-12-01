@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import os
+import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 
@@ -9,7 +10,7 @@ from pydantic import BaseModel
 
 from .alerts import AlertMonitor
 from .control import OutletControlResult, OutletController
-from .firebase_store import FirebaseStore
+from .firebase_store import FirebaseStore, UploadScheduler
 from .models import TerrariumConfig
 from .sht31 import read_all_sensors, read_configured_sensors
 
@@ -242,18 +243,37 @@ async def poll_once(app: FastAPI) -> None:
                 readings, thresholds_by_sensor, bundle.timestamp
             )
 
-        if not readings and not alerts and not pending_outlet_updates:
+        upload_scheduler = getattr(app.state, "upload_scheduler", None)
+        upload_now = time.monotonic()
+        if upload_scheduler is not None:
+            due_latest, due_history = upload_scheduler.select_due(
+                readings, now=upload_now
+            )
+        else:
+            due_latest, due_history = readings, readings
+
+        if (
+            not due_latest
+            and not due_history
+            and not alerts
+            and not pending_outlet_updates
+        ):
             return
 
         try:
             uploaded = await asyncio.to_thread(
                 firebase.upload_measurements,
-                readings,
+                due_latest,
                 bundle.timestamp,
                 alerts,
                 pending_outlet_updates,
+                history_sensors=due_history,
             )
             if uploaded:
+                if upload_scheduler is not None and (due_latest or due_history):
+                    upload_scheduler.mark_uploaded(
+                        due_latest, due_history, now=upload_now
+                    )
                 if active_keys is not None:
                     app.state.alert_monitor.mark_published(
                         active_keys, alerts, bundle.timestamp
@@ -296,6 +316,9 @@ async def lifespan(app: FastAPI):
     app.state.firebase = FirebaseStore.from_env()
     app.state.alert_monitor = AlertMonitor.from_env()
     app.state.outlet_controller = OutletController.from_env()
+    app.state.upload_scheduler = UploadScheduler.from_env()
+    if app.state.firebase.enabled:
+        await asyncio.to_thread(app.state.firebase.start_listeners)
     task = asyncio.create_task(poll_loop(app))
     try:
         yield
@@ -305,6 +328,7 @@ async def lifespan(app: FastAPI):
             await task
         except asyncio.CancelledError:
             pass
+        app.state.firebase.stop_listeners()
         app.state.outlet_controller.cleanup()
 
 
