@@ -133,54 +133,101 @@ serving readings, and upload failures are logged without stopping polling.
 
 ### Firestore layout
 
-Each sensor gets its own document plus a measurements subcollection:
+Each Raspberry Pi manages up to 2 terrariums (`FIREBASE_MAX_TERRARIUMS=2`).
+Sensors, measurements, outlets (control units), and alerts are nested under
+each terrarium:
 
 ```text
-sensors/{sensor_id}
-    id, bus_num, address, temperature_c, humidity_pct,
-    timestamp, updated_at
+terrariums/{terrarium_id}
+    name, userId, members, created_at
 
-sensors/{sensor_id}/measurements/{measurement_id}
-    sensor_id, bus_num, address, temperature_c, humidity_pct,
-    timestamp, uploaded_at
+terrariums/{terrarium_id}/sensors/{sensor_id}
+    model, display_name, bus_id, i2c_address, type, outlet_id,
+    alert_thresholds: {
+        min_temperature, max_temperature, min_humidity, max_humidity
+    },
+    temperature_c, humidity_pct, timestamp, updated_at
 
-alerts/{alert_id}
-    sensor_id, type, condition, value, threshold, unit, message,
-    timestamp, created_at
+terrariums/{terrarium_id}/sensors/{sensor_id}/measurements/{measurement_id}
+    terrarium_id, sensor_id, bus_id, i2c_address,
+    temperature_c, humidity_pct, timestamp, uploaded_at
 
-settings/alerts
-    enabled, temperature_min_c, temperature_max_c,
-    humidity_min_pct, humidity_max_pct
+terrariums/{terrarium_id}/outlets/{outlet_id}
+    name, type, gpio, switchable, sensorId / sensor_id,
+    controlModeAuto, desiredState, actualState, mode / control_mode,
+    sensorThresholdLow, sensorThresholdHigh, control_thresholds,
+    powerOnTime, powerOffTime, updated_at
+
+terrariums/{terrarium_id}/alerts/{alert_id}
+    terrarium_id, sensor_id, sensor_name, type, condition,
+    value, threshold, unit, message, timestamp, created_at
 ```
 
+- The Pi discovers each sensor's `bus_id`, `i2c_address`, `type`
+  (`temperature`, `humidity`, or `humidity|temperature`), and
+  `alert_thresholds` from Firestore and merges latest readings back into
+  `terrariums/{terrarium_id}/sensors/{sensor_id}` without overwriting
+  user-configured fields (including `outlet_id` and `alert_thresholds`).
+- The Pi drives each outlet's `gpio` (BCM pin number) based on its mode
+  (`always_on`, `always_off`, or `auto`) and merges `actualState` back onto
+  `terrariums/{terrarium_id}/outlets/{outlet_id}`.
 - `timestamp` is when the Pi recorded the reading (UTC).
 - `updated_at` / `uploaded_at` / `created_at` are Firestore server timestamps.
 - `alerts.type` is `temperature` or `humidity`; `alerts.condition` is `below`
   or `above`.
 
-Android can read the sensor document for the latest value, or query the
-`measurements` subcollection for history.
+### Outlet Control (GPIO)
+
+Each outlet under `terrariums/{terrarium_id}/outlets/{outlet_id}` specifies a
+`gpio` (Raspberry Pi BCM pin number, default allowed range `4–27` so I2C sensor
+pins `0–3` cannot be clobbered). The Pi validates every outlet across all of its
+terrariums and refuses to drive any missing, out-of-range, or conflicting GPIO
+pins.
+
+Supported modes (via `controlModeAuto` + `desiredState`, or optional `mode` /
+`control_mode`):
+- **Always On:** `controlModeAuto: false`, `desiredState: true` (or `mode: "always_on"`)
+- **Always Off:** `controlModeAuto: false`, `desiredState: false` (or `mode: "always_off"`)
+- **Auto:** `controlModeAuto: true` (or `mode: "auto"`), using the outlet's own
+  control thresholds (`sensorThresholdLow` / `sensorThresholdHigh` or
+  `control_thresholds`) against its linked sensor (`sensorId`):
+  - `sensor_value < min_threshold` → **ON**
+  - `sensor_value > max_threshold` → **OFF**
+  - In between → **hold current state** (hysteresis)
+  - Missing sensor, missing reading, or invalid thresholds → **fail-safe OFF**
+
+GPIO environment variables:
+- `GPIO_MODE` - `fake` (in-memory mock for laptop testing) or `real` (Raspberry
+  Pi `gpiozero` / `RPi.GPIO`). Defaults to `fake` when `SENSOR_MODE` is `fake`
+  or `fake_alert`, otherwise `real`.
+- `GPIO_ACTIVE_HIGH` - `true` by default; set `false` for active-low relay
+  boards.
+- `GPIO_ALLOWED_PINS` - optional comma-separated allowlist of BCM pins (default
+  `4–27`).
+
+Inspect live outlet decisions locally at `GET /api/v1/outlets` or
+`GET /api/v1/terrariums`.
 
 ### Alerts
 
-Alerts are published to the `alerts` collection by the Pi. The thresholds come
-from the `settings/alerts` document, so they can be changed without redeploying
-the backend:
+Alerts are evaluated per sensor using that sensor's `alert_thresholds` map on
+`terrariums/{terrarium_id}/sensors/{sensor_id}` and published to
+`terrariums/{terrarium_id}/alerts/{alert_id}`:
 
 ```json
 {
-  "enabled": true,
-  "temperature_min_c": 20,
-  "temperature_max_c": 30,
-  "humidity_min_pct": 40,
-  "humidity_max_pct": 70
+  "min_temperature": 20.0,
+  "max_temperature": 30.0,
+  "min_humidity": 40.0,
+  "max_humidity": 70.0
 }
 ```
 
 - A minimum alerts when the reading is **below** the value; a maximum alerts
   when it is **above** the value. Omit a field (or set it to `null`) to disable
   that side of the check.
-- If the document is missing, no alerts are generated.
+- Single-metric sensors (`type: "temperature"` or `type: "humidity"`) only
+  record and evaluate their supported metric.
 - An alert is written when a reading first crosses a threshold. If the
   condition persists, it is repeated at most once every `ALERT_REPEAT_S`
   seconds (default `300`). The monitor re-arms when the reading returns to the
@@ -188,14 +235,8 @@ the backend:
 - Alerts are written in the same Firestore batch as the measurements. If the
   batch fails, both are retried on the next poll.
 
-There is deliberately no HTTP endpoint for submitting thresholds yet. For now,
-create or edit `settings/alerts` in the Firebase console. The Pi reads it with
-the Admin SDK, so no client write access is required.
-
-To test alerts without hardware, set `SENSOR_MODE=fake_alert`. With the example
-thresholds above, the default fake values (`15 °C`, `85 %`) trigger both a
-low-temperature and a high-humidity alert. Override the fake values if your
-thresholds are different:
+To test alerts without hardware, set `SENSOR_MODE=fake_alert`. Override the
+fake values if your thresholds are different:
 
 ```bash
 SENSOR_MODE=fake_alert \
@@ -206,42 +247,52 @@ uvicorn app.main:app --host 0.0.0.0 --port 8000
 
 ### Test the live Firestore threshold path
 
-Use the integration script to read the real `settings/alerts` document, create
-a reading that violates it, and optionally publish the resulting alert. It is a
-dry run unless `--publish` is passed:
+Use the integration script to read the real sensor `alert_thresholds` from
+Firestore, create a synthetic reading that violates them, and optionally
+publish the resulting alert(s). It is a dry run unless `--publish` is passed:
 
 ```bash
 cd backend
-export FIREBASE_CREDENTIALS=service-account.json
-export FIREBASE_PROJECT_ID=sidwatch-e7f1f
+export FIREBASE_CREDENTIALS=monitor-dev-service-account.json
+export FIREBASE_TERRARIUM_IDS=<terrarium_id>   # or FIREBASE_USER_ID=<uid>
 
 # Read thresholds and show the alert(s) that would be sent
 python -m scripts.test_firebase_alerts
 
 # Actually write the alert document(s) to Firestore
-python -m scripts.test_firebase_alerts --sensor-id sensor_test --publish
+python -m scripts.test_firebase_alerts --publish
 ```
 
-The script prints the thresholds it read and the generated alert details. After
-`--publish`, check **Firebase Console → Firestore Database → Data → `alerts`**.
-Use `--temperature` or `--humidity` to force a specific reading instead of the
-automatic just-outside-the-threshold value.
+Use `--terrarium-id`, `--sensor-id`, `--temperature`, or `--humidity` to target
+a specific sensor or force a specific reading.
 
 ### Firebase environment variables
 
-- `FIREBASE_ENABLED` - `true` by default; set `false` to disable uploads.
+- `FIREBASE_ENABLED` - `true` by default; set `false` to disable cloud sync.
 - `FIREBASE_CREDENTIALS` - path to a service account JSON file.
   `GOOGLE_APPLICATION_CREDENTIALS` is also accepted.
 - `FIREBASE_PROJECT_ID` - optional project override; if set without a credentials
   file, application default credentials are used.
-- `FIREBASE_SENSORS_COLLECTION` - top-level collection name (default: `sensors`).
+- `FIREBASE_TERRARIUM_IDS` - comma-separated terrarium IDs assigned to this Pi
+  (recommended in multi-household databases).
+- `FIREBASE_USER_ID` - optional user/member ID used to scope terrariums when
+  `FIREBASE_TERRARIUM_IDS` is unset (matches `userId` or `members`).
+- `FIREBASE_HOUSEHOLD_ID` - optional household/group ID filter when neither
+  `FIREBASE_TERRARIUM_IDS` nor `FIREBASE_USER_ID` is set.
+- `FIREBASE_MAX_TERRARIUMS` - maximum terrariums managed by one Pi (default:
+  `2`).
+- `FIREBASE_TERRARIUMS_COLLECTION` - top-level collection name (default:
+  `terrariums`).
+- `FIREBASE_SENSORS_SUBCOLLECTION` - sensors subcollection (default:
+  `sensors`).
+- `FIREBASE_OUTLETS_SUBCOLLECTION` - outlets subcollection (default:
+  `outlets`).
 - `FIREBASE_MEASUREMENTS_SUBCOLLECTION` - history subcollection (default:
   `measurements`).
-- `FIREBASE_ALERTS_COLLECTION` - alert collection name (default: `alerts`).
-- `FIREBASE_ALERT_THRESHOLDS_DOCUMENT` - threshold document path (default:
-  `settings/alerts`).
-- `FIREBASE_ALERT_THRESHOLDS_REFRESH_S` - how often to re-read thresholds from
-  Firestore, in seconds (default: `60`).
+- `FIREBASE_ALERTS_SUBCOLLECTION` - alerts subcollection under each terrarium
+  (default: `alerts`).
+- `FIREBASE_CONFIG_REFRESH_S` - how often to re-read terrariums, sensors,
+  outlets, and alert thresholds from Firestore, in seconds (default: `10`).
 - `ALERT_REPEAT_S` - how often to repeat an alert while a condition persists, in
   seconds (default: `300`).
 - `FIREBASE_MAX_ATTEMPTS` - upload attempts per poll (default: `3`).
