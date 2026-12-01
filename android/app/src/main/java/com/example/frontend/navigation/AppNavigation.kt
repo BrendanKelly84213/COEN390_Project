@@ -34,6 +34,9 @@ fun AppNavigation() {
     val firebaseAuth = remember {
         FirebaseAuth.getInstance()
     }
+    var resetLoading by remember { mutableStateOf(false) }
+    var resetError by remember { mutableStateOf<String?>(null) }
+    var resetSuccess by remember { mutableStateOf<String?>(null) }
 
     // Listen for Firebase authentication changes.
     DisposableEffect(firebaseAuth, navController) {
@@ -320,12 +323,38 @@ fun AppNavigation() {
             }
 
             composable("forgot_password") {
+
                 ForgotPasswordScreen(
                     onBackClick = {
+                        resetError = null
+                        resetSuccess = null
                         navController.popBackStack()
                     },
+
+                    isLoading = resetLoading,
+                    successMessage = resetSuccess,
+                    errorMessage = resetError,
+
                     onResetPasswordClick = { email ->
-                        // We'll connect Firebase here.
+
+                        resetLoading = true
+                        resetError = null
+                        resetSuccess = null
+
+                        firebaseAuth.sendPasswordResetEmail(email)
+                            .addOnCompleteListener { task ->
+
+                                resetLoading = false
+
+                                if (task.isSuccessful) {
+                                    resetSuccess =
+                                        "If an account exists for this email, a password reset link has been sent."
+                                } else {
+                                    resetError =
+                                        task.exception?.localizedMessage
+                                            ?: "Unable to send password reset email."
+                                }
+                            }
                     }
                 )
             }
