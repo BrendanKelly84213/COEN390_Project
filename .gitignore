@@ -4,3 +4,4 @@ __pycache__
 serviceAccountKey.json
 firebase-credentials*.json
 *service-account*.json
+*google-services*.json

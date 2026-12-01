@@ -12,7 +12,8 @@ import com.google.firebase.firestore.Query
 data class Terrarium(
     val id: String,
     val name: String,
-    val userId: String = ""
+    val userId: String = "",
+    val deviceId: String = ""
 )
 
 class TerrariumRepository(
@@ -98,7 +99,10 @@ class TerrariumRepository(
                         Terrarium(
                             id = document.id,
                             name = name,
-                            userId = ownerId
+                            userId = ownerId,
+                            deviceId = (document.getString("device_id")
+                                ?: document.getString("deviceId")
+                                ?: "").trim().lowercase()
                         )
                     }
 
@@ -138,7 +142,10 @@ class TerrariumRepository(
                         Terrarium(
                             id = document.id,
                             name = name,
-                            userId = ownerId
+                            userId = ownerId,
+                            deviceId = (document.getString("device_id")
+                                ?: document.getString("deviceId")
+                                ?: "").trim().lowercase()
                         )
                     )
                 }
@@ -193,7 +200,11 @@ class TerrariumRepository(
                             return@addOnSuccessListener
                         }
 
-                        deleteTerrariumData(terrariumId, uid)
+                        val linkedDeviceId = (terrarium.getString("device_id")
+                            ?: terrarium.getString("deviceId")
+                            ?: "").trim().lowercase()
+
+                        deleteTerrariumData(terrariumId, uid, linkedDeviceId)
                             .addOnSuccessListener {
                                 onSuccess()
                             }
@@ -216,7 +227,8 @@ class TerrariumRepository(
 
     private fun deleteTerrariumData(
         terrariumId: String,
-        userId: String
+        userId: String,
+        linkedDeviceId: String = ""
     ): Task<Void> {
 
         val terrariumRef = collection.document(terrariumId)
@@ -273,8 +285,38 @@ class TerrariumRepository(
             }
             .continueWithTask {
 
+                // Detach from any paired Raspberry Pi controller.
+                unlinkFromController(linkedDeviceId, terrariumId)
+            }
+            .continueWithTask {
+
                 // Delete terrarium last.
                 terrariumRef.delete()
+            }
+    }
+
+    private fun unlinkFromController(
+        deviceId: String,
+        terrariumId: String
+    ): Task<Void> {
+        if (deviceId.isBlank()) {
+            return Tasks.forResult(null)
+        }
+
+        val deviceRef = firestore.collection("devices").document(deviceId)
+        return deviceRef.get()
+            .continueWithTask { task ->
+                val snapshot = if (task.isSuccessful) task.result else null
+                if (snapshot == null || !snapshot.exists()) {
+                    return@continueWithTask Tasks.forResult(null)
+                }
+
+                deviceRef.update(
+                    mapOf(
+                        "terrarium_ids" to FieldValue.arrayRemove(terrariumId),
+                        "updated_at" to FieldValue.serverTimestamp()
+                    )
+                )
             }
     }
 
