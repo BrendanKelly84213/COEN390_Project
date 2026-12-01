@@ -29,6 +29,7 @@ private val SetupCardColor = Color(0xFFF5F7F4)
 @Composable
 fun SetupScreen(
     onTerrariumClick: (String) -> Unit = {},
+    onBackClick: () -> Unit = {},
     onSensorClick: (String, String) -> Unit = { _, _ -> }
 ) {
     var sensors by remember {
@@ -714,7 +715,7 @@ private fun SetupOutletCard(
             )
 
             Text(
-                "GPIO: ${if (outlet.gpio >= 0) outlet.gpio else "Not assigned"}",
+                "Physical Position: (${outlet.physicalColumn}, ${outlet.physicalRow})",
                 style = MaterialTheme.typography.bodySmall,
                 color = Color.Gray
             )

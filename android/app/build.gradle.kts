@@ -16,7 +16,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.example.frontend"
+        applicationId = "com.coen390.monitor"
         minSdk = 24
         targetSdk = 37
         versionCode = 1

@@ -489,6 +489,7 @@ class SensorRepository(
         onUpdate: (List<SensorAlert>) -> Unit,
         onError: (Exception) -> Unit
     ): ListenerRegistration {
+        val uid = currentUserId()
 
         val uid = currentUserId()
 
@@ -514,7 +515,6 @@ class SensorRepository(
         val terrariumListener = terrariumsCollection
             .whereEqualTo("userId", uid)
             .addSnapshotListener { snapshot, error ->
-
                 if (error != null) {
                     onError(error)
                     return@addSnapshotListener
@@ -673,7 +673,6 @@ class SensorRepository(
         terrariumId: String,
         terrariumName: String
     ): SensorAlert? {
-
         val type = document.getString("type") ?: return null
         val condition = document.getString("condition") ?: return null
 

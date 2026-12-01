@@ -313,6 +313,7 @@ fun AppNavigation() {
             // SETTINGS
             // -------------------------------------------------
             composable("settings") {
+
                 SettingsScreen(
                     onLogoutClick = {
                         // End the Firebase session.

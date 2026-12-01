@@ -14,6 +14,8 @@ Quota-friendly architecture:
 - Alerts and outlet ``actualState`` changes are always uploaded immediately.
 """
 
+#
+
 from __future__ import annotations
 
 import logging
@@ -267,19 +269,13 @@ class FirebaseStore:
         self._sensors_subcollection = sensors_subcollection
         self._outlets_subcollection = outlets_subcollection
         self._measurements_subcollection = measurements_subcollection
-        self._alerts_subcollection = alerts_subcollection
-        self._terrarium_ids = tuple(
-            tid.strip() for tid in terrarium_ids if tid and tid.strip()
-        )
-        self._user_id = (user_id or "").strip() or None
-        self._household_id = (household_id or "").strip() or None
-        self._max_terrariums = max(1, int(max_terrariums))
-        self._config_refresh_s = max(0.0, float(config_refresh_s))
-        self._use_listeners = bool(use_listeners)
-        self._terrariums: list[TerrariumConfig] | None = None
-        self._terrariums_read_at = 0.0
-        self._max_attempts = max(1, int(max_attempts))
-        self._retry_backoff_s = max(0.0, float(retry_backoff_s))
+        self._alerts_collection = alerts_collection
+        self._alert_thresholds_document = alert_thresholds_document
+        self._alert_thresholds_refresh_s = max(0.0, alert_thresholds_refresh_s)
+        self._alert_thresholds: dict[tuple[str, str], AlertThresholds] | None = None
+        self._alert_thresholds_read_at = 0.0
+        self._max_attempts = max(1, max_attempts)
+        self._retry_backoff_s = max(0.0, retry_backoff_s)
         self._server_timestamp = (
             firestore_module.SERVER_TIMESTAMP if firestore_module is not None else None
         )
@@ -325,7 +321,7 @@ class FirebaseStore:
     def max_terrariums(self) -> int:
         return self._max_terrariums
 
-    @classmethod
+    @classmethod #handles firebasse intialization
     def from_env(cls) -> "FirebaseStore":
         """Build a store from environment variables.
 
@@ -381,8 +377,8 @@ class FirebaseStore:
             return cls(None, **options)
 
         credentials_path = (
-            os.getenv("FIREBASE_CREDENTIALS")
-            or os.getenv("GOOGLE_APPLICATION_CREDENTIALS")
+            # os.getenv("FIREBASE_CREDENTIALS") Project crednetial looking at old FB
+            os.getenv("GOOGLE_APPLICATION_CREDENTIALS") #Standard cred for new GB
             or ""
         ).strip()
         project_id = (os.getenv("FIREBASE_PROJECT_ID") or "").strip()
@@ -442,359 +438,105 @@ class FirebaseStore:
         )
         return cls(client, firestore, **options)
 
-    def start_listeners(self, *, timeout_s: float = 5.0) -> bool:
-        """Start real-time Firestore ``on_snapshot`` listeners for config sync.
+    #New Ibrahima Function for parsing data withing a set terrarium
+    def get_enabled_sensors(self) -> list[dict[str, Any]]:
+        """Retrieve enabled sensors across all terrariums."""
 
-        Returns True if listeners were attached, False if Firebase is disabled,
-        listeners are disabled, or the client does not support ``on_snapshot``
-        (in which case :meth:`get_terrariums` falls back to cached polling).
-        """
-        if not self.enabled or not self._use_listeners:
-            return False
+        if not self.enabled:
+            return []
 
-        with self._lock:
-            if self._listeners_active:
-                return True
+        sensors = []
 
-            terrariums_col = self._client.collection(self._terrariums_collection)
-            if not callable(getattr(terrariums_col, "on_snapshot", None)):
-                return False
+        try:
+            terrariums = self._client.collection("terrariums").stream()
 
-            self._listeners_ready.clear()
-            self._terrariums = []
-            try:
-                if self._terrarium_ids:
-                    ids = list(self._terrarium_ids[: self._max_terrariums])
-                    if len(self._terrarium_ids) > self._max_terrariums:
-                        log.warning(
-                            "FIREBASE_TERRARIUM_IDS lists %d terrariums, exceeding "
-                            "max_terrariums=%d; using the first %d",
-                            len(self._terrarium_ids),
-                            self._max_terrariums,
-                            self._max_terrariums,
-                        )
-                    self._active_terrarium_ids = ids
-                    for tid in ids:
-                        doc_ref = terrariums_col.document(tid)
-                        watch = doc_ref.on_snapshot(
-                            self._make_terrarium_doc_callback(tid)
-                        )
-                        self._root_watches.append(watch)
-                    self._reconcile_subcollection_watches_locked()
-                elif self._user_id:
-                    query = _where(
-                        terrariums_col, "userId", "==", self._user_id
-                    ).limit(self._max_terrariums + 1)
-                    self._root_watches.append(
-                        query.on_snapshot(self._on_terrariums_query_snapshot)
-                    )
-                elif self._household_id:
-                    query = _where(
-                        terrariums_col, "household_id", "==", self._household_id
-                    ).limit(self._max_terrariums + 1)
-                    self._root_watches.append(
-                        query.on_snapshot(self._on_terrariums_query_snapshot)
-                    )
-                else:
-                    query = terrariums_col.limit(self._max_terrariums + 1)
-                    self._root_watches.append(
-                        query.on_snapshot(self._on_terrariums_query_snapshot)
-                    )
-            except Exception:
-                log.exception(
-                    "Failed starting Firestore on_snapshot listeners; falling "
-                    "back to cached polling"
+            for terrarium in terrariums:
+                terrarium_id = terrarium.id
+
+                sensor_docs = (
+                    self._client.collection("terrariums")
+                    .document(terrarium_id)
+                    .collection("sensors")
+                    .where("enabled", "==", True)
+                    .stream()
                 )
-                self.stop_listeners()
-                return False
 
-            self._listeners_active = True
+                for sensor in sensor_docs:
+                    sensor_data = sensor.to_dict()
 
-        if timeout_s > 0:
-            self._listeners_ready.wait(timeout=timeout_s)
-        log.info("Firestore real-time on_snapshot listeners active")
-        return True
+                    sensors.append({
+                        **sensor_data,
+                        "id": sensor.id,
+                        "terrarium_id": terrarium_id,
+                    })
 
-    def stop_listeners(self) -> None:
-        """Unsubscribe all active Firestore ``on_snapshot`` listeners."""
-        with self._lock:
-            for watch in self._root_watches:
-                _safe_unsubscribe(watch)
-            self._root_watches.clear()
+            return sensors
 
-            for watch in self._sensor_watches.values():
-                _safe_unsubscribe(watch)
-            self._sensor_watches.clear()
+        except Exception:
+            log.exception("Could not retrieve sensors from Firestore")
+            return []
 
-            for watch in self._outlet_watches.values():
-                _safe_unsubscribe(watch)
-            self._outlet_watches.clear()
 
-            self._terrarium_meta_by_id.clear()
-            self._active_terrarium_ids.clear()
-            self._sensors_by_terrarium.clear()
-            self._outlets_by_terrarium.clear()
-            self._warned_associations.clear()
-            self._listeners_active = False
-            self._listeners_ready.clear()
 
-    def _make_terrarium_doc_callback(self, terrarium_id: str):
-        def _callback(snapshots: Any, _changes: Any, _read_time: Any) -> None:
-            snap = (
-                snapshots[0]
-                if isinstance(snapshots, list) and snapshots
-                else snapshots
-            )
-            with self._lock:
-                if snap is not None and getattr(snap, "exists", False):
-                    self._terrarium_meta_by_id[terrarium_id] = (
-                        _parse_terrarium_metadata(terrarium_id, snap.to_dict())
-                    )
-                else:
-                    self._terrarium_meta_by_id.pop(terrarium_id, None)
-                self._rebuild_terrariums_locked()
-                self._listeners_ready.set()
+    def get_alert_thresholds(
+        self, *, force: bool = False
+    ) -> dict[tuple[str, str], AlertThresholds] | None:
+        """Read alert thresholds for each enabled sensor."""
 
-        return _callback
-
-    def _on_terrariums_query_snapshot(
-        self, snapshots: Any, _changes: Any, _read_time: Any
-    ) -> None:
-        docs = list(snapshots or [])
-        if len(docs) > self._max_terrariums:
-            log.warning(
-                "Found more than %d terrarium(s); capping to %d",
-                self._max_terrariums,
-                self._max_terrariums,
-            )
-            docs = docs[: self._max_terrariums]
-
-        with self._lock:
-            new_ids: list[str] = []
-            new_meta: dict[str, dict[str, Any]] = {}
-            for snap in docs:
-                tid = snap.id
-                new_ids.append(tid)
-                new_meta[tid] = _parse_terrarium_metadata(tid, snap.to_dict())
-            self._active_terrarium_ids = new_ids
-            self._terrarium_meta_by_id = new_meta
-            self._reconcile_subcollection_watches_locked()
-            self._rebuild_terrariums_locked()
-            self._listeners_ready.set()
-
-    def _make_sensors_callback(self, terrarium_id: str):
-        def _callback(snapshots: Any, _changes: Any, _read_time: Any) -> None:
-            parsed: list[SensorConfig] = []
-            for snap in snapshots or ():
-                sensor = SensorConfig.from_firestore(
-                    terrarium_id, snap.id, snap.to_dict()
-                )
-                if sensor is not None:
-                    parsed.append(sensor)
-            with self._lock:
-                self._sensors_by_terrarium[terrarium_id] = tuple(parsed)
-                self._rebuild_terrariums_locked()
-
-        return _callback
-
-    def _make_outlets_callback(self, terrarium_id: str):
-        def _callback(snapshots: Any, _changes: Any, _read_time: Any) -> None:
-            parsed = [
-                OutletConfig.from_firestore(terrarium_id, snap.id, snap.to_dict())
-                for snap in (snapshots or ())
-            ]
-            with self._lock:
-                self._outlets_by_terrarium[terrarium_id] = tuple(parsed)
-                self._rebuild_terrariums_locked()
-
-        return _callback
-
-    def _reconcile_subcollection_watches_locked(self) -> None:
-        terrariums_col = self._client.collection(self._terrariums_collection)
-        active_set = set(self._active_terrarium_ids)
-
-        for tid in list(self._sensor_watches):
-            if tid not in active_set:
-                _safe_unsubscribe(self._sensor_watches.pop(tid))
-                self._sensors_by_terrarium.pop(tid, None)
-                self._warned_associations.pop(tid, None)
-        for tid in list(self._outlet_watches):
-            if tid not in active_set:
-                _safe_unsubscribe(self._outlet_watches.pop(tid))
-                self._outlets_by_terrarium.pop(tid, None)
-
-        for tid in self._active_terrarium_ids:
-            terrarium_ref = terrariums_col.document(tid)
-            if tid not in self._sensor_watches:
-                self._sensor_watches[tid] = terrarium_ref.collection(
-                    self._sensors_subcollection
-                ).on_snapshot(self._make_sensors_callback(tid))
-            if tid not in self._outlet_watches:
-                self._outlet_watches[tid] = terrarium_ref.collection(
-                    self._outlets_subcollection
-                ).on_snapshot(self._make_outlets_callback(tid))
-
-    def _rebuild_terrariums_locked(self) -> None:
-        terrariums: list[TerrariumConfig] = []
-        for tid in self._active_terrarium_ids:
-            meta = self._terrarium_meta_by_id.get(tid)
-            if meta is None:
-                continue
-            terrarium = TerrariumConfig(
-                terrarium_id=tid,
-                name=meta["name"],
-                user_id=meta["user_id"],
-                members=meta["members"],
-                sensors=self._sensors_by_terrarium.get(tid, ()),
-                outlets=self._outlets_by_terrarium.get(tid, ()),
-            )
-            warnings = tuple(terrarium.validate_associations())
-            if warnings != self._warned_associations.get(tid):
-                self._warned_associations[tid] = warnings
-                for warning in warnings:
-                    log.warning("%s", warning)
-            terrariums.append(terrarium)
-        self._terrariums = terrariums
-
-    def get_terrariums(self, *, force: bool = False) -> list[TerrariumConfig] | None:
-        """Read this Pi's terrariums along with their sensors and outlets.
-
-        When real-time ``on_snapshot`` listeners are active and ``force=False``,
-        returns the live in-memory snapshot with zero Firestore reads.
-        Otherwise uses cached polling with interval ``config_refresh_s``.
-        """
         if not self.enabled:
             return None
 
-        with self._lock:
-            if self._listeners_active and not force:
-                if self._terrariums is None:
-                    return None
-                return list(self._terrariums)
+        now = time.monotonic()
 
-            now = time.monotonic()
-            cache_is_fresh = (
-                self._terrariums is not None
-                and now - self._terrariums_read_at < self._config_refresh_s
-            )
-            if not force and cache_is_fresh:
-                return list(self._terrariums)
+        cache_is_fresh = (
+            self._alert_thresholds is not None
+            and now - self._alert_thresholds_read_at
+            < self._alert_thresholds_refresh_s
+        )
+
+        if not force and cache_is_fresh:
+            return self._alert_thresholds
 
         try:
-            terrariums = self._fetch_terrariums()
-        except Exception:
-            log.exception("Could not read terrarium configuration from Firestore")
-            with self._lock:
-                return list(self._terrariums) if self._terrariums is not None else None
+            thresholds_by_sensor = {}
 
-        with self._lock:
-            self._terrariums = terrariums
-            self._terrariums_read_at = time.monotonic()
-            return list(terrariums)
+            terrariums = self._client.collection("terrariums").stream()
 
-    def _fetch_terrariums(self) -> list[TerrariumConfig]:
-        terrariums_col = self._client.collection(self._terrariums_collection)
-        snapshots = self._select_terrarium_snapshots(terrariums_col)
+            for terrarium in terrariums:
+                terrarium_id = terrarium.id
 
-        terrariums: list[TerrariumConfig] = []
-        for snapshot in snapshots:
-            terrarium_id = snapshot.id
-            meta = _parse_terrarium_metadata(terrarium_id, snapshot.to_dict())
-            terrarium_ref = terrariums_col.document(terrarium_id)
-
-            sensors: list[SensorConfig] = []
-            for sensor_snap in terrarium_ref.collection(
-                self._sensors_subcollection
-            ).stream():
-                sensor = SensorConfig.from_firestore(
-                    terrarium_id, sensor_snap.id, sensor_snap.to_dict()
-                )
-                if sensor is not None:
-                    sensors.append(sensor)
-
-            outlets: list[OutletConfig] = []
-            for outlet_snap in terrarium_ref.collection(
-                self._outlets_subcollection
-            ).stream():
-                outlets.append(
-                    OutletConfig.from_firestore(
-                        terrarium_id, outlet_snap.id, outlet_snap.to_dict()
-                    )
-                )
-
-            terrarium = TerrariumConfig(
-                terrarium_id=terrarium_id,
-                name=meta["name"],
-                user_id=meta["user_id"],
-                members=meta["members"],
-                sensors=tuple(sensors),
-                outlets=tuple(outlets),
-            )
-            for warning in terrarium.validate_associations():
-                log.warning("%s", warning)
-            terrariums.append(terrarium)
-
-        return terrariums
-
-    def _select_terrarium_snapshots(self, terrariums_col: Any) -> list[Any]:
-        if self._terrarium_ids:
-            ids = self._terrarium_ids
-            if len(ids) > self._max_terrariums:
-                log.warning(
-                    "FIREBASE_TERRARIUM_IDS lists %d terrariums, exceeding "
-                    "max_terrariums=%d; using the first %d",
-                    len(ids),
-                    self._max_terrariums,
-                    self._max_terrariums,
-                )
-                ids = ids[: self._max_terrariums]
-
-            found: list[Any] = []
-            for terrarium_id in ids:
-                snap = terrariums_col.document(terrarium_id).get()
-                if getattr(snap, "exists", False):
-                    found.append(snap)
-                else:
-                    log.warning(
-                        "Configured terrarium %s/%s was not found in Firestore",
-                        self._terrariums_collection,
-                        terrarium_id,
-                    )
-            return found
-
-        if self._user_id:
-            by_id: dict[str, Any] = {}
-            for snap in _where(
-                terrariums_col, "userId", "==", self._user_id
-            ).limit(self._max_terrariums + 1).stream():
-                by_id[snap.id] = snap
-            if len(by_id) <= self._max_terrariums:
-                for snap in _where(
-                    terrariums_col, "members", "array_contains", self._user_id
-                ).limit(self._max_terrariums + 1).stream():
-                    by_id.setdefault(snap.id, snap)
-            return self._cap_snapshots(
-                list(by_id.values()), f"user {self._user_id!r}"
-            )
-
-        if self._household_id:
-            snaps = list(
-                _where(
-                    terrariums_col, "household_id", "==", self._household_id
-                )
-                .limit(self._max_terrariums + 1)
-                .stream()
-            )
-            if not snaps:
-                snaps = list(
-                    _where(
-                        terrariums_col, "householdId", "==", self._household_id
-                    )
-                    .limit(self._max_terrariums + 1)
+                sensor_docs = (
+                    self._client.collection("terrariums")
+                    .document(terrarium_id)
+                    .collection("sensors")
+                    .where("enabled", "==", True)
                     .stream()
                 )
-            return self._cap_snapshots(
-                snaps, f"household {self._household_id!r}"
+
+                for sensor in sensor_docs:
+                    sensor_data = sensor.to_dict() or {}
+
+                    thresholds_by_sensor[(terrarium_id, sensor.id)] = (
+                        AlertThresholds.from_mapping(
+                            sensor_data.get("alert_thresholds")
+                        )
+                    )
+
+        except Exception:
+            log.exception("Could not read alert thresholds from Firestore")
+            return self._alert_thresholds
+
+        self._alert_thresholds = thresholds_by_sensor
+        self._alert_thresholds_read_at = now
+
+        return thresholds_by_sensor
+
+    def _alert_thresholds_ref(self) -> Any:
+        parts = [part for part in self._alert_thresholds_document.split("/") if part]
+        if len(parts) != 2:
+            raise ValueError(
+                "FIREBASE_ALERT_THRESHOLDS_DOCUMENT must be a "
+                "collection/document path"
             )
 
         snaps = list(terrariums_col.limit(self._max_terrariums + 1).stream())
@@ -940,8 +682,10 @@ class FirebaseStore:
             reading: dict[str, Any] = {
                 "terrarium_id": terrarium_id,
                 "sensor_id": sensor_id,
-                "bus_id": str(sensor["bus_num"]),
-                "i2c_address": sensor["address"],
+                "bus_id": sensor["bus_id"],
+                "i2c_address": sensor["i2c_address"],
+                "temperature_c": sensor["temperature_c"],
+                "humidity_pct": sensor["humidity_pct"],
                 "timestamp": recorded_at,
                 "uploaded_at": upload_time,
             }
@@ -950,16 +694,31 @@ class FirebaseStore:
             if humidity_pct is not None:
                 reading["humidity_pct"] = humidity_pct
 
+            terrarium_id = str(sensor["terrarium_id"])
+
             sensor_ref = (
-                terrariums_col.document(terrarium_id)
-                .collection(self._sensors_subcollection)
+                self._client.collection("terrariums")
+                .document(terrarium_id)
+                .collection("sensors")
                 .document(sensor_id)
             )
             batch.set(
                 sensor_ref.collection(self._measurements_subcollection).document(),
                 reading,
             )
-            operations += 1
+            # Keep the latest reading on the sensor document for cheap reads.
+            batch.set(
+                sensor_ref,
+                {
+                    "bus_id": sensor["bus_id"],
+                    "i2c_address": sensor["i2c_address"],
+                    "temperature_c": sensor["temperature_c"],
+                    "humidity_pct": sensor["humidity_pct"],
+                    "timestamp": recorded_at,
+                    "updated_at": upload_time,
+                },
+                merge=True,
+            )
 
         for alert in alerts:
             terrarium_id = alert.terrarium_id.strip()
@@ -971,11 +730,12 @@ class FirebaseStore:
                 continue
             document = alert.to_document()
             document["created_at"] = upload_time
-            batch.set(
-                terrariums_col.document(terrarium_id)
-                .collection(self._alerts_subcollection)
-                .document(),
-                document,
+
+            alert_ref = (
+                self._client.collection("terrariums")
+                .document(alert.terrarium_id)
+                .collection(self._alerts_collection)
+                .document()
             )
             operations += 1
 
@@ -1004,26 +764,6 @@ class FirebaseStore:
         if operations > 0:
             batch.commit()
 
-    def _update_cached_outlet_states(
-        self, outlet_states: Iterable[OutletControlResult]
-    ) -> None:
-        by_key = {state.key: state.actual_state for state in outlet_states}
-        if not by_key:
-            return
-        with self._lock:
-            if self._terrariums is None:
-                return
-            updated_terrariums: list[TerrariumConfig] = []
-            for terrarium in self._terrariums:
-                updated_outlets = tuple(
-                    replace(outlet, actual_state=by_key[outlet.key])
-                    if outlet.key in by_key
-                    else outlet
-                    for outlet in terrarium.outlets
-                )
-                if terrarium.terrarium_id in self._outlets_by_terrarium:
-                    self._outlets_by_terrarium[terrarium.terrarium_id] = updated_outlets
-                updated_terrariums.append(
-                    replace(terrarium, outlets=updated_outlets)
-                )
-            self._terrariums = updated_terrariums
+            batch.set(alert_ref, document)
+
+        batch.commit()
