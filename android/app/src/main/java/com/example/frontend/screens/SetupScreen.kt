@@ -479,6 +479,34 @@ fun SetupScreen(
 
     // ADD PHYSICAL DEVICE DIALOG
 
+    // ADD PHYSICAL DEVICE DIALOG
+
+    if (showAddDeviceDialog) {
+        AddPhysicalDeviceDialog(
+            registeredOutlets = switchableOutlets,
+            onDismiss = {
+                showAddDeviceDialog = false
+            },
+            onAdd = { name, type, column, row ->
+                deviceRepository.addPhysicalOutlet(
+                    name = name,
+                    type = type,
+                    column = column,
+                    row = row,
+                    onSuccess = { outletId ->
+                        Log.d("SetupScreen", "Registered physical device: $outletId")
+                        showAddDeviceDialog = false
+                        errorMessage = null
+                        devicesExpanded = true
+                    },
+                    onError = {
+                        errorMessage = it.message ?: "Unable to register physical device."
+                    }
+                )
+            }
+        )
+    }
+
 // ADD SENSOR DIALOG
 
     if (showAddSensorDialog) {
