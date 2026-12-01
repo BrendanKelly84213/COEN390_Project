@@ -489,7 +489,7 @@ class SensorRepository(
         onUpdate: (List<SensorAlert>) -> Unit,
         onError: (Exception) -> Unit
     ): ListenerRegistration {
-        val uid = currentUserId()
+        //val uid = currentUserId()
 
         val uid = currentUserId()
 

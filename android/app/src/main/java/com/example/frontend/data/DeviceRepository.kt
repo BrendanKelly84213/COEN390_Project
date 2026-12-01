@@ -6,7 +6,6 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
-import com.google.firebase.firestore.FieldValue
 
 // ---------------------------------------------------------
 // PHYSICAL OUTLET INVENTORY
@@ -264,133 +263,6 @@ class DeviceRepository(
         type: String = "",
         controlModeAuto: Boolean = false,
         onSuccess: () -> Unit = {},
-        onError: (Exception) -> Unit = {},
-    ) {
-        if (outletId.isBlank() || terrariumId.isBlank()) {
-            onError(IllegalArgumentException("Invalid device information."))
-            return
-        }
-
-        val uid = try {
-            currentUserId()
-        } catch (e: Exception) {
-            onError(e)
-            return
-        }
-
-        val inventoryReference =
-            availableOutletsCollection().document(outletId)
-
-        val terrariumReference =
-            terrariumsCollection.document(terrariumId)
-
-        val deviceReference =
-            terrariumOutlets(terrariumId).document(outletId)
-
-        firestore.runTransaction { transaction ->
-            val inventory = transaction.get(inventoryReference)
-            val terrarium = transaction.get(terrariumReference)
-            val existingDevice = transaction.get(deviceReference)
-
-            verifyTerrariumOwner(terrarium, uid)
-
-            if (!inventory.exists()) {
-                throw IllegalStateException(
-                    "The selected physical outlet does not exist."
-                )
-            }
-
-            if (inventory.getString("userId") != uid) {
-                throw IllegalStateException(
-                    "This physical outlet does not belong to your account."
-                )
-            }
-
-            if (inventory.getBoolean("switchable") != true) {
-                throw IllegalStateException("This outlet cannot be controlled.")
-            }
-
-            val currentAssignment =
-                inventory.getString("assigned_terrarium_id") ?: ""
-
-            if (currentAssignment.isNotBlank()) {
-                throw IllegalStateException(
-                    "This outlet is already assigned to a terrarium."
-                )
-            }
-
-            if (existingDevice.exists()) {
-                throw IllegalStateException(
-                    "This device is already configured for this terrarium."
-                )
-            }
-
-            val registeredName = inventory.getString("name") ?: name
-            val registeredType = inventory.getString("type") ?: type
-            val physicalColumn =
-                (inventory.get("physical_column") as? Number)?.toInt() ?: -1
-
-            val physicalRow =
-                (inventory.get("physical_row") as? Number)?.toInt() ?: -1
-
-            val position = "$physicalColumn$physicalRow"
-
-            val gpio = gpioMap[position]
-                ?: throw IllegalStateException(
-                    "No GPIO mapping exists for position $position."
-                )
-
-            if (registeredName.isBlank() || registeredType.isBlank()) {
-                throw IllegalStateException(
-                    "The registered device is missing its name or type."
-                )
-            }
-            val deviceData = mapOf(
-                "outlet_id" to outletId,
-                "name" to registeredName,
-                "terrariumId" to terrariumId,
-                "type" to registeredType,
-                "gpio" to gpio,
-                "switchable" to (inventory.getBoolean("switchable") ?: true),
-                "actualState" to (inventory.getBoolean("actualState") ?: false),
-                "desiredState" to (inventory.getBoolean("desiredState") ?: false),
-                "controlModeAuto" to controlModeAuto,
-                "sensorId" to "",
-                "sensorThresholdLow" to 0.0,
-                "sensorThresholdHigh" to 0.0,
-                "powerOnTime" to 800,
-                "powerOffTime" to 2000,
-                "desiredState" to false,
-                "actualState" to false,
-                "userId" to uid
-            )
-            transaction.set(deviceReference, deviceData)
-
-            transaction.update(
-                inventoryReference,
-                "assigned_terrarium_id",
-                terrariumId
-            )
-
-            true
-        }.addOnSuccessListener {
-            onSuccess()
-        }.addOnFailureListener { exception ->
-            onError(exception)
-        }
-    }
-
-    // ---------------------------------------------------------
-    // ASSIGN A REGISTERED PHYSICAL OUTLET TO A TERRARIUM
-    // ---------------------------------------------------------
-
-    fun assignOutlet(
-        outletId: String,
-        name: String,
-        terrariumId: String,
-        type: String = "",
-        controlModeAuto: Boolean = false,
-        onSuccess: () -> Unit = {},
         onError: (Exception) -> Unit = {}
     ) {
         if (outletId.isBlank() || terrariumId.isBlank()) {
@@ -463,23 +335,25 @@ class DeviceRepository(
 
             val physicalColumn =
                 (inventory.get("physical_column") as? Number)?.toInt() ?: -1
+
             val physicalRow =
                 (inventory.get("physical_row") as? Number)?.toInt() ?: -1
+
             val gpio = gpioForOutlet(physicalColumn, physicalRow)
 
-            // Every device gets common outlet information and its GPIO pin.
-            // Lights get a daily schedule; Heat/Humidity get sensor thresholds.
             val deviceData = mutableMapOf<String, Any>(
                 "outlet_id" to outletId,
                 "name" to registeredName,
                 "terrariumId" to terrariumId,
                 "type" to registeredType,
                 "gpio" to gpio,
+                "switchable" to true,
                 "controlModeAuto" to controlModeAuto,
                 "sensorId" to "",
                 "desiredState" to false,
                 "actualState" to false,
-                "userId" to uid
+                "userId" to uid,
+                "updated_at" to FieldValue.serverTimestamp()
             )
 
             if (registeredType.equals("Light", ignoreCase = true)) {
@@ -499,8 +373,11 @@ class DeviceRepository(
 
             transaction.update(
                 inventoryReference,
-                "assigned_terrarium_id",
-                terrariumId
+                mapOf(
+                    "assigned_terrarium_id" to terrariumId,
+                    "desiredState" to false,
+                    "updated_at" to FieldValue.serverTimestamp()
+                )
             )
 
             true
@@ -764,7 +641,22 @@ class DeviceRepository(
                 )
             }
 
-            transaction.update(inventoryReference, "desiredState", enabled)
+            transaction.update(
+                inventoryReference,
+                mapOf(
+                    "desiredState" to enabled,
+                    "updated_at" to FieldValue.serverTimestamp()
+                )
+            )
+
+            transaction.update(
+                deviceReference,
+                mapOf(
+                    "desiredState" to enabled,
+                    "updated_at" to FieldValue.serverTimestamp()
+                )
+            )
+
             true
         }.addOnFailureListener { exception ->
             onError(exception)
@@ -782,8 +674,8 @@ class DeviceRepository(
         enabled: Boolean,
         onError: (Exception) -> Unit = {}
     ) {
-        if (outletId.isBlank()) {
-            onError(IllegalArgumentException("Invalid outlet ID."))
+        if (terrariumId.isBlank() || outletId.isBlank()) {
+            onError(IllegalArgumentException("Invalid device information."))
             return
         }
 
@@ -797,27 +689,53 @@ class DeviceRepository(
         val inventoryReference =
             availableOutletsCollection().document(outletId)
 
-        inventoryReference.get()
-            .addOnSuccessListener { inventory ->
-                if (!inventory.exists() ||
-                    inventory.getString("userId") != uid
-                ) {
-                    onError(
-                        IllegalStateException(
-                            "This outlet does not belong to your account."
-                        )
-                    )
-                    return@addOnSuccessListener
-                }
+        val terrariumReference =
+            terrariumsCollection.document(terrariumId)
 
-                inventoryReference.update("actualState", enabled)
-                    .addOnFailureListener { exception ->
-                        onError(exception)
-                    }
+        val deviceReference =
+            terrariumOutlets(terrariumId).document(outletId)
+
+        firestore.runTransaction { transaction ->
+            val inventory = transaction.get(inventoryReference)
+            val terrarium = transaction.get(terrariumReference)
+            val device = transaction.get(deviceReference)
+
+            verifyTerrariumOwner(terrarium, uid)
+
+            if (!inventory.exists() || !device.exists()) {
+                throw IllegalStateException(
+                    "This device is no longer assigned to the terrarium."
+                )
             }
-            .addOnFailureListener { exception ->
-                onError(exception)
+
+            if (inventory.getString("userId") != uid ||
+                device.getString("userId") != uid
+            ) {
+                throw IllegalStateException(
+                    "This device does not belong to your account."
+                )
             }
+
+            transaction.update(
+                inventoryReference,
+                mapOf(
+                    "actualState" to enabled,
+                    "updated_at" to FieldValue.serverTimestamp()
+                )
+            )
+
+            transaction.update(
+                deviceReference,
+                mapOf(
+                    "actualState" to enabled,
+                    "updated_at" to FieldValue.serverTimestamp()
+                )
+            )
+
+            true
+        }.addOnFailureListener { exception ->
+            onError(exception)
+        }
     }
 
     // ---------------------------------------------------------

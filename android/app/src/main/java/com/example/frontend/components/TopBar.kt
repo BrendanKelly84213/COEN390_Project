@@ -19,7 +19,9 @@ import com.example.frontend.data.SensorRepository
 @Composable
 fun TopBar(
     onBackClick: (() -> Unit)? = null,
-    onTerrariumClick: ((String) -> Unit)? = null
+    onTerrariumClick: ((String) -> Unit)? = null,
+    onSettingsClick: (() -> Unit)? = null,
+    onLogoutClick: (() -> Unit)? = null
 ) {
     val sensorRepository = remember { SensorRepository() }
 
