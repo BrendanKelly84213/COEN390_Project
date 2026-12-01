@@ -18,7 +18,9 @@ import androidx.compose.material.icons.filled.Delete
 import com.example.frontend.components.TopBar
 import com.example.frontend.data.AvailableOutlet
 import com.example.frontend.data.AvailableSensor
+import com.example.frontend.data.ControllerRepository
 import com.example.frontend.data.DeviceRepository
+import com.example.frontend.data.PairedController
 import com.example.frontend.data.SensorRepository
 import com.example.frontend.data.Terrarium
 import com.example.frontend.data.TerrariumRepository
@@ -45,6 +47,10 @@ fun SetupScreen(
         mutableStateOf<List<AvailableOutlet>>(emptyList())
     }
 
+    var controllers by remember {
+        mutableStateOf<List<PairedController>>(emptyList())
+    }
+
     var outletToDelete by remember {
         mutableStateOf<AvailableOutlet?>(null)
     }
@@ -53,6 +59,7 @@ fun SetupScreen(
         mutableStateOf<AvailableSensor?>(null)
     }
 
+    var isLoadingControllers by remember { mutableStateOf(true) }
     var isLoadingSensors by remember { mutableStateOf(true) }
     var isLoadingOutlets by remember { mutableStateOf(true) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
@@ -63,9 +70,31 @@ fun SetupScreen(
     var showAddSensorDialog by remember { mutableStateOf(false) }
     var showAddDeviceDialog by remember { mutableStateOf(false) }
 
+    val controllerRepository = remember { ControllerRepository() }
     val sensorRepository = remember { SensorRepository.create() }
     val terrariumRepository = remember { TerrariumRepository() }
     val deviceRepository = remember { DeviceRepository() }
+
+    // ---------------------------------------------------------
+    // PAIRED CONTROLLERS (RASPBERRY PI)
+    // ---------------------------------------------------------
+
+    DisposableEffect(controllerRepository) {
+        val listener = controllerRepository.listenToPairedControllers(
+            onUpdate = {
+                controllers = it
+                isLoadingControllers = false
+            },
+            onError = {
+                errorMessage = it.message ?: "Unable to load paired controllers."
+                isLoadingControllers = false
+            }
+        )
+
+        onDispose {
+            listener.remove()
+        }
+    }
 
     // ---------------------------------------------------------
     // SENSOR INVENTORY
@@ -171,11 +200,21 @@ fun SetupScreen(
                 )
 
                 Text(
-                    text = "Manage your physical connections, devices and sensors.",
+                    text = "Pair your controller and manage physical devices and sensors.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = Color.Gray
                 )
             }
+
+            // RASPBERRY PI QR PAIRING & CONTROLLERS
+
+            ControllerPairingSection(
+                controllers = controllers,
+                terrariums = terrariums,
+                isLoading = isLoadingControllers,
+                controllerRepository = controllerRepository,
+                onTerrariumClick = onTerrariumClick
+            )
 
             // PHYSICAL CONNECTIONS
 

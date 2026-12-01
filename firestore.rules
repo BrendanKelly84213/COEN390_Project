@@ -2,27 +2,18 @@ rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
-    // The Raspberry Pi writes with the Firebase Admin SDK, which bypasses
-    // these rules. The Android app only needs read access.
+
+    // This rule allows anyone with your Firestore database reference to view, edit,
+    // and delete all data in your Firestore database. It is useful for getting
+    // started, but it is configured to expire after 30 days because it
+    // leaves your app open to attackers. At that time, all client
+    // requests to your Firestore database will be denied.
     //
-    // This allows public reads so the app works without authentication.
-    // Add Firebase Auth and tighten `allow read` before collecting anything
-    // sensitive (for example equipment control).
-    match /sensors/{sensorId} {
-      allow read: if true;
-      allow write: if false;
-
-      match /measurements/{measurementId} {
-        allow read: if true;
-        allow write: if false;
-      }
-    }
-
-    // Alerts are published by the Pi and read by the app. Clients cannot
-    // create or modify them.
-    match /alerts/{alertId} {
-      allow read: if true;
-      allow write: if false;
+    // Make sure to write security rules for your app before that time, or else
+    // all client requests to your Firestore database will be denied until you Update
+    // your rules
+    match /{document=**} {
+      allow read, write: if request.time < timestamp.date(2026, 12, 27);
     }
   }
 }

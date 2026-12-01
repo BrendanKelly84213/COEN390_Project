@@ -66,6 +66,9 @@ dependencies {
     implementation("com.google.firebase:firebase-messaging")
     implementation("com.google.firebase:firebase-auth")
 
+    // QR Code Scanner (Google Play Services)
+    implementation(libs.play.services.code.scanner)
+
     // Unit testing
     testImplementation(libs.junit)
 
