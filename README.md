@@ -190,7 +190,10 @@ Supported modes (via `controlModeAuto` + `desiredState`, or optional `mode` /
 - **Always Off:** `controlModeAuto: false`, `desiredState: false` (or `mode: "always_off"`)
 - **Auto:** `controlModeAuto: true` (or `mode: "auto"`), using the outlet's own
   control thresholds (`sensorThresholdLow` / `sensorThresholdHigh` or
-  `control_thresholds`) against its linked sensor (`sensorId`):
+  `control_thresholds`) against its linked sensor (`sensorId`). One sensor
+  (such as an SHT35 measuring both temperature and humidity) can drive multiple
+  outlets simultaneously—for example, a heater and a humidifier—each evaluating
+  its own metric and thresholds independently:
   - `sensor_value < min_threshold` → **ON**
   - `sensor_value > max_threshold` → **OFF**
   - In between → **hold current state** (hysteresis)

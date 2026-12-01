@@ -146,6 +146,7 @@ def read_configured_sensors(sensors: Iterable[SensorConfig]) -> list[dict[str, A
                 "type": sensor.sensor_type,
                 "capabilities": sensor.capabilities,
                 "outlet_id": sensor.outlet_id,
+                "outlet_ids": list(sensor.outlet_ids),
                 "temperature_c": (
                     round(temp_c, 2) if sensor.measures_temperature else None
                 ),

@@ -336,6 +336,81 @@ class OutletControllerIntegrationTests(unittest.TestCase):
         self.assertEqual(backend.pins, {17: False})
         self.assertFalse(client.documents["terrariums/t1/outlets/outlet_heat"]["actualState"])
 
+    def test_single_sht35_controls_both_heater_and_humidifier_independently(
+        self,
+    ) -> None:
+        client = FakeClient()
+        client.documents["terrariums/t1"] = {"name": "Gecko World"}
+        client.documents["terrariums/t1/sensors/sht35_1"] = {
+            "model": "SHT35",
+            "bus_id": "0",
+            "i2c_address": "0x44",
+            "type": "humidity|temperature",
+            "outlet_ids": ["outlet_heat", "outlet_hum"],
+        }
+        client.documents["terrariums/t1/outlets/outlet_heat"] = {
+            "name": "Heat Pad",
+            "type": "Heat",
+            "gpio": 17,
+            "sensorId": "sht35_1",
+            "controlModeAuto": True,
+            "sensorThresholdLow": 24.0,
+            "sensorThresholdHigh": 28.0,
+            "actualState": False,
+        }
+        client.documents["terrariums/t1/outlets/outlet_hum"] = {
+            "name": "Humidifier Nozzle",
+            "type": "Humidifier",
+            "gpio": 27,
+            "sensorId": "sht35_1",
+            "controlModeAuto": True,
+            "sensorThresholdLow": 45.0,
+            "sensorThresholdHigh": 65.0,
+            "actualState": False,
+        }
+
+        store = FirebaseStore(
+            client,
+            terrarium_ids=("t1",),
+            max_attempts=1,
+            retry_backoff_s=0,
+        )
+        backend = FakeGPIOBackend()
+        fake_app = SimpleNamespace(
+            state=SimpleNamespace(
+                latest=None,
+                terrariums=[],
+                outlet_results=[],
+                firebase=store,
+                alert_monitor=AlertMonitor(repeat_after_s=300),
+                outlet_controller=OutletController(backend),
+            )
+        )
+
+        # Cold & humid (21°C, 70% RH) -> heater ON (GPIO 17), humidifier OFF (GPIO 27).
+        with mock.patch("app.sht31.sht31_read", return_value=(21.0, 70.0)):
+            asyncio.run(poll_once(fake_app))
+
+        self.assertEqual(backend.pins, {17: True, 27: False})
+        self.assertTrue(
+            client.documents["terrariums/t1/outlets/outlet_heat"]["actualState"]
+        )
+        self.assertFalse(
+            client.documents["terrariums/t1/outlets/outlet_hum"]["actualState"]
+        )
+
+        # Hot & dry (30°C, 35% RH) -> heater OFF (GPIO 17), humidifier ON (GPIO 27).
+        with mock.patch("app.sht31.sht31_read", return_value=(30.0, 35.0)):
+            asyncio.run(poll_once(fake_app))
+
+        self.assertEqual(backend.pins, {17: False, 27: True})
+        self.assertFalse(
+            client.documents["terrariums/t1/outlets/outlet_heat"]["actualState"]
+        )
+        self.assertTrue(
+            client.documents["terrariums/t1/outlets/outlet_hum"]["actualState"]
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
