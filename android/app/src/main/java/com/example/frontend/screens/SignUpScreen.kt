@@ -1,4 +1,3 @@
-
 package com.example.frontend.screens
 
 import androidx.compose.foundation.background
@@ -17,6 +16,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.example.frontend.ui.theme.FrontendTheme
 import com.example.frontend.ui.theme.sageGreen
+import kotlinx.coroutines.delay
 
 @Composable
 fun SignUpScreen(
@@ -34,8 +34,14 @@ fun SignUpScreen(
     var passwordVisible by remember { mutableStateOf(false) }
     var confirmPasswordVisible by remember { mutableStateOf(false) }
 
+    var displayNameLimitWarning by remember { mutableStateOf(false) }
+    var emailLimitWarning by remember { mutableStateOf(false) }
+    var passwordLimitWarning by remember { mutableStateOf(false) }
+    var confirmPasswordLimitWarning by remember { mutableStateOf(false) }
+
     val passwordsMatch = password == confirmPassword
-    val passwordValid = password.length >= 6
+    val passwordValid = password.length in 6..99
+
     val emailValid = email.trim().contains("@") &&
             email.trim().substringAfter("@").contains(".")
 
@@ -67,11 +73,16 @@ fun SignUpScreen(
         Spacer(modifier = Modifier.height(32.dp))
 
         // DISPLAY NAME
+
         OutlinedTextField(
             value = displayName,
-            onValueChange = {
-                displayName = it
-                onClearError()
+            onValueChange = { newValue ->
+                if (newValue.length <= 30) {
+                    displayName = newValue
+                    onClearError()
+                } else {
+                    displayNameLimitWarning = true
+                }
             },
             label = { Text("Display Name") },
             modifier = Modifier.fillMaxWidth(),
@@ -79,14 +90,33 @@ fun SignUpScreen(
             enabled = !isLoading
         )
 
+        if (displayNameLimitWarning) {
+            LaunchedEffect(displayNameLimitWarning) {
+                delay(2000)
+                displayNameLimitWarning = false
+            }
+
+            Text(
+                "Maximum of 30 characters.",
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+
         Spacer(modifier = Modifier.height(16.dp))
 
         // EMAIL
+
         OutlinedTextField(
             value = email,
-            onValueChange = {
-                email = it
-                onClearError()
+            onValueChange = { newValue ->
+                if (newValue.length <= 30) {
+                    email = newValue
+                    onClearError()
+                } else {
+                    emailLimitWarning = true
+                }
             },
             label = { Text("Email Address") },
             modifier = Modifier.fillMaxWidth(),
@@ -97,14 +127,33 @@ fun SignUpScreen(
             )
         )
 
+        if (emailLimitWarning) {
+            LaunchedEffect(emailLimitWarning) {
+                delay(2000)
+                emailLimitWarning = false
+            }
+
+            Text(
+                "Maximum of 30 characters.",
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+
         Spacer(modifier = Modifier.height(16.dp))
 
         // PASSWORD
+
         OutlinedTextField(
             value = password,
-            onValueChange = {
-                password = it
-                onClearError()
+            onValueChange = { newValue ->
+                if (newValue.length <= 99) {
+                    password = newValue
+                    onClearError()
+                } else {
+                    passwordLimitWarning = true
+                }
             },
             label = { Text("Password") },
             modifier = Modifier.fillMaxWidth(),
@@ -129,7 +178,21 @@ fun SignUpScreen(
             }
         )
 
-        if (password.isNotEmpty() && !passwordValid) {
+        if (passwordLimitWarning) {
+            LaunchedEffect(passwordLimitWarning) {
+                delay(2000)
+                passwordLimitWarning = false
+            }
+
+            Text(
+                "Maximum of 99 characters.",
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+
+        if (password.isNotEmpty() && password.length < 6) {
             Text(
                 text = "Password must contain at least 6 characters.",
                 color = MaterialTheme.colorScheme.error,
@@ -143,11 +206,16 @@ fun SignUpScreen(
         Spacer(modifier = Modifier.height(16.dp))
 
         // CONFIRM PASSWORD
+
         OutlinedTextField(
             value = confirmPassword,
-            onValueChange = {
-                confirmPassword = it
-                onClearError()
+            onValueChange = { newValue ->
+                if (newValue.length <= 99) {
+                    confirmPassword = newValue
+                    onClearError()
+                } else {
+                    confirmPasswordLimitWarning = true
+                }
             },
             label = { Text("Confirm Password") },
             modifier = Modifier.fillMaxWidth(),
@@ -173,6 +241,20 @@ fun SignUpScreen(
             isError = confirmPassword.isNotEmpty() && !passwordsMatch
         )
 
+        if (confirmPasswordLimitWarning) {
+            LaunchedEffect(confirmPasswordLimitWarning) {
+                delay(2000)
+                confirmPasswordLimitWarning = false
+            }
+
+            Text(
+                "Maximum of 99 characters.",
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+
         if (confirmPassword.isNotEmpty() && !passwordsMatch) {
             Text(
                 text = "Passwords do not match.",
@@ -185,6 +267,7 @@ fun SignUpScreen(
         }
 
         // ERROR MESSAGE
+
         if (!errorMessage.isNullOrBlank()) {
             Spacer(modifier = Modifier.height(12.dp))
 
@@ -199,6 +282,7 @@ fun SignUpScreen(
         Spacer(modifier = Modifier.height(24.dp))
 
         // SIGN UP BUTTON
+
         Button(
             onClick = {
                 onSignUpClick(

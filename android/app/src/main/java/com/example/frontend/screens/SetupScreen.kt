@@ -22,6 +22,7 @@ import com.example.frontend.data.DeviceRepository
 import com.example.frontend.data.SensorRepository
 import com.example.frontend.data.Terrarium
 import com.example.frontend.data.TerrariumRepository
+import kotlinx.coroutines.delay
 
 private val SetupGreen = Color(0xFF2E5939)
 private val SetupCardColor = Color(0xFFF5F7F4)
@@ -123,7 +124,7 @@ fun SetupScreen(
         )
 
         onDispose {
-            listener.remove()
+            listener?.remove()
         }
     }
 
@@ -146,8 +147,9 @@ fun SetupScreen(
         modifier = Modifier.fillMaxSize()
     ) {
         TopBar(
-            onTerrariumClick = {terrariumId ->
-                onTerrariumClick(terrariumId)}
+            onTerrariumClick = { terrariumId ->
+                onTerrariumClick(terrariumId)
+            }
         )
 
         Column(
@@ -216,9 +218,7 @@ fun SetupScreen(
                 }
             }
 
-            // -------------------------------------------------
             // SENSOR INVENTORY
-            // -------------------------------------------------
 
             Card(
                 modifier = Modifier.fillMaxWidth(),
@@ -279,9 +279,7 @@ fun SetupScreen(
 
                         when {
                             isLoadingSensors -> {
-                                CircularProgressIndicator(
-                                    color = SetupGreen
-                                )
+                                CircularProgressIndicator(color = SetupGreen)
                             }
 
                             sensors.isEmpty() -> {
@@ -331,9 +329,7 @@ fun SetupScreen(
                 }
             }
 
-            // -------------------------------------------------
             // PHYSICAL DEVICE INVENTORY
-            // -------------------------------------------------
 
             Card(
                 modifier = Modifier.fillMaxWidth(),
@@ -411,9 +407,7 @@ fun SetupScreen(
                                     .padding(16.dp),
                                 contentAlignment = Alignment.Center
                             ) {
-                                CircularProgressIndicator(
-                                    color = SetupGreen
-                                )
+                                CircularProgressIndicator(color = SetupGreen)
                             }
                         } else if (switchableOutlets.isEmpty()) {
                             Text(
@@ -435,7 +429,6 @@ fun SetupScreen(
                         }
 
                         HorizontalDivider()
-
                     }
                 }
             }
@@ -452,9 +445,7 @@ fun SetupScreen(
         }
     }
 
-    // ---------------------------------------------------------
     // ADD SENSOR DIALOG
-    // ---------------------------------------------------------
 
     if (showAddSensorDialog) {
         AddSensorDialog(
@@ -472,18 +463,13 @@ fun SetupScreen(
                         column = column,
                         row = row,
                         onSuccess = { sensorId ->
-                            Log.d(
-                                "SetupScreen",
-                                "Added sensor: $sensorId"
-                            )
-
+                            Log.d("SetupScreen", "Added sensor: $sensorId")
                             showAddSensorDialog = false
                             errorMessage = null
                             sensorsExpanded = true
                         },
                         onError = {
-                            errorMessage = it.message
-                                ?: "Unable to add sensor."
+                            errorMessage = it.message ?: "Unable to add sensor."
                         }
                     )
                 }
@@ -491,9 +477,7 @@ fun SetupScreen(
         )
     }
 
-    // ---------------------------------------------------------
     // ADD PHYSICAL DEVICE DIALOG
-    // ---------------------------------------------------------
 
     if (showAddDeviceDialog) {
         AddPhysicalDeviceDialog(
@@ -508,27 +492,20 @@ fun SetupScreen(
                     column = column,
                     row = row,
                     onSuccess = { outletId ->
-                        Log.d(
-                            "SetupScreen",
-                            "Registered physical device: $outletId"
-                        )
-
+                        Log.d("SetupScreen", "Registered physical device: $outletId")
                         showAddDeviceDialog = false
                         errorMessage = null
                         devicesExpanded = true
                     },
                     onError = {
-                        errorMessage = it.message
-                            ?: "Unable to register physical device."
+                        errorMessage = it.message ?: "Unable to register physical device."
                     }
                 )
             }
         )
     }
 
-    // ---------------------------------------------------------
     // DELETE SENSOR DIALOG
-    // ---------------------------------------------------------
 
     sensorToDelete?.let { sensor ->
         AlertDialog(
@@ -555,8 +532,7 @@ fun SetupScreen(
                                 errorMessage = null
                             },
                             onError = { exception ->
-                                errorMessage = exception.message
-                                    ?: "Unable to delete sensor."
+                                errorMessage = exception.message ?: "Unable to delete sensor."
                                 sensorToDelete = null
                             }
                         ) ?: run {
@@ -565,27 +541,20 @@ fun SetupScreen(
                         }
                     }
                 ) {
-                    Text(
-                        "Delete",
-                        color = MaterialTheme.colorScheme.error
-                    )
+                    Text("Delete", color = MaterialTheme.colorScheme.error)
                 }
             },
             dismissButton = {
-                TextButton(
-                    onClick = {
-                        sensorToDelete = null
-                    }
-                ) {
+                TextButton(onClick = {
+                    sensorToDelete = null
+                }) {
                     Text("Cancel")
                 }
             }
         )
     }
 
-    // ---------------------------------------------------------
     // DELETE DEVICE DIALOG
-    // ---------------------------------------------------------
 
     outletToDelete?.let { outlet ->
         AlertDialog(
@@ -612,25 +581,19 @@ fun SetupScreen(
                                 errorMessage = null
                             },
                             onError = { exception ->
-                                errorMessage = exception.message
-                                    ?: "Unable to delete device."
+                                errorMessage = exception.message ?: "Unable to delete device."
                                 outletToDelete = null
                             }
                         )
                     }
                 ) {
-                    Text(
-                        "Delete",
-                        color = MaterialTheme.colorScheme.error
-                    )
+                    Text("Delete", color = MaterialTheme.colorScheme.error)
                 }
             },
             dismissButton = {
-                TextButton(
-                    onClick = {
-                        outletToDelete = null
-                    }
-                ) {
+                TextButton(onClick = {
+                    outletToDelete = null
+                }) {
                     Text("Cancel")
                 }
             }
@@ -638,9 +601,7 @@ fun SetupScreen(
     }
 }
 
-// ---------------------------------------------------------
 // SECTION TITLE
-// ---------------------------------------------------------
 
 @Composable
 private fun SetupSectionTitle(title: String) {
@@ -652,9 +613,7 @@ private fun SetupSectionTitle(title: String) {
     )
 }
 
-// ---------------------------------------------------------
 // PHYSICAL OUTLET CARD
-// ---------------------------------------------------------
 
 @Composable
 private fun SetupOutletCard(
@@ -665,9 +624,7 @@ private fun SetupOutletCard(
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(10.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = Color.White
-        )
+        colors = CardDefaults.cardColors(containerColor = Color.White)
     ) {
         Column(
             modifier = Modifier.padding(14.dp),
@@ -686,9 +643,7 @@ private fun SetupOutletCard(
                     modifier = Modifier.weight(1f)
                 )
 
-                IconButton(
-                    onClick = onDeleteClick
-                ) {
+                IconButton(onClick = onDeleteClick) {
                     Icon(
                         imageVector = Icons.Default.Delete,
                         contentDescription = "Delete device",
@@ -697,23 +652,12 @@ private fun SetupOutletCard(
                 }
             }
 
-            Text(
-                "Type: ${outlet.type.ifBlank { "Not specified" }}",
-                style = MaterialTheme.typography.bodyMedium
-            )
-
+            Text("Type: ${outlet.type.ifBlank { "Not specified" }}")
             Text(
                 "Physical ID: ${outlet.id}",
                 style = MaterialTheme.typography.bodySmall,
                 color = Color.Gray
             )
-
-            Text(
-                "Physical Position: (${outlet.physicalColumn}, ${outlet.physicalRow})",
-                style = MaterialTheme.typography.bodySmall,
-                color = Color.Gray
-            )
-
             Text(
                 "Physical Position: (${outlet.physicalColumn}, ${outlet.physicalRow})",
                 style = MaterialTheme.typography.bodySmall,
@@ -727,7 +671,6 @@ private fun SetupOutletCard(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text("Actual State")
-
                 Text(
                     if (outlet.actualState) "ON" else "OFF",
                     color = if (outlet.actualState) SetupGreen else Color.Gray,
@@ -740,7 +683,6 @@ private fun SetupOutletCard(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text("Desired State")
-
                 Text(
                     if (outlet.desiredState) "ON" else "OFF",
                     color = if (outlet.desiredState) SetupGreen else Color.Gray,
@@ -755,19 +697,13 @@ private fun SetupOutletCard(
                     "Assigned to: ${terrariumName ?: outlet.assignedTerrariumId}"
                 },
                 style = MaterialTheme.typography.bodySmall,
-                color = if (outlet.assignedTerrariumId.isBlank()) {
-                    SetupGreen
-                } else {
-                    Color.Gray
-                }
+                color = if (outlet.assignedTerrariumId.isBlank()) SetupGreen else Color.Gray
             )
         }
     }
 }
 
-// ---------------------------------------------------------
 // PHYSICAL SENSOR CARD
-// ---------------------------------------------------------
 
 @Composable
 private fun SensorSetupCard(
@@ -779,9 +715,7 @@ private fun SensorSetupCard(
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(10.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = Color.White
-        )
+        colors = CardDefaults.cardColors(containerColor = Color.White)
     ) {
         Column(
             modifier = Modifier.padding(14.dp),
@@ -805,9 +739,7 @@ private fun SensorSetupCard(
                         )
                 )
 
-                IconButton(
-                    onClick = onDeleteClick
-                ) {
+                IconButton(onClick = onDeleteClick) {
                     Icon(
                         imageVector = Icons.Default.Delete,
                         contentDescription = "Delete sensor",
@@ -821,7 +753,6 @@ private fun SensorSetupCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = Color.Gray
             )
-
             Text("Model: ${sensor.model.ifBlank { "Not specified" }}")
             Text("Assigned to: $terrariumName")
 
@@ -832,7 +763,6 @@ private fun SensorSetupCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = Color.Gray
             )
-
             Text(
                 "I²C Address: ${sensor.i2cAddress}",
                 style = MaterialTheme.typography.bodySmall,
@@ -856,9 +786,7 @@ private fun SensorSetupCard(
     }
 }
 
-// ---------------------------------------------------------
 // ADD PHYSICAL DEVICE DIALOG
-// ---------------------------------------------------------
 
 @Composable
 private fun AddPhysicalDeviceDialog(
@@ -872,6 +800,7 @@ private fun AddPhysicalDeviceDialog(
     var selectedRow by remember { mutableIntStateOf(-1) }
     var typeExpanded by remember { mutableStateOf(false) }
     var validationError by remember { mutableStateOf<String?>(null) }
+    var nameLimitWarning by remember { mutableStateOf(false) }
 
     val deviceTypes = listOf("Heat", "Light", "Humidity")
 
@@ -901,19 +830,32 @@ private fun AddPhysicalDeviceDialog(
 
                 OutlinedTextField(
                     value = deviceName,
-                    onValueChange = {
-                        deviceName = it
-                        validationError = null
+                    onValueChange = { newValue ->
+                        if (newValue.length <= 30) {
+                            deviceName = newValue
+                            validationError = null
+                        } else {
+                            nameLimitWarning = true
+                        }
                     },
-                    label = {
-                        Text("Device Name")
-                    },
-                    placeholder = {
-                        Text("e.g. Heat Lamp")
-                    },
+                    label = { Text("Device Name") },
+                    placeholder = { Text("e.g. Heat Lamp") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+
+                if (nameLimitWarning) {
+                    LaunchedEffect(nameLimitWarning) {
+                        delay(2000)
+                        nameLimitWarning = false
+                    }
+
+                    Text(
+                        "Maximum of 30 characters.",
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
 
                 Text(
                     "Device Type",
@@ -923,9 +865,7 @@ private fun AddPhysicalDeviceDialog(
 
                 Box {
                     OutlinedButton(
-                        onClick = {
-                            typeExpanded = true
-                        },
+                        onClick = { typeExpanded = true },
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(selectedType)
@@ -933,16 +873,12 @@ private fun AddPhysicalDeviceDialog(
 
                     DropdownMenu(
                         expanded = typeExpanded,
-                        onDismissRequest = {
-                            typeExpanded = false
-                        },
+                        onDismissRequest = { typeExpanded = false },
                         modifier = Modifier.fillMaxWidth(0.8f)
                     ) {
                         deviceTypes.forEach { type ->
                             DropdownMenuItem(
-                                text = {
-                                    Text(type)
-                                },
+                                text = { Text(type) },
                                 onClick = {
                                     selectedType = type
                                     typeExpanded = false
@@ -993,9 +929,7 @@ private fun AddPhysicalDeviceDialog(
                         repeat(3) { column ->
                             val isAlwaysOn = column == 0
                             val isOccupied = (column to row) in occupiedPositions
-                            val isSelected =
-                                selectedColumn == column && selectedRow == row
-
+                            val isSelected = selectedColumn == column && selectedRow == row
                             val enabled = !isAlwaysOn && !isOccupied
 
                             Button(
@@ -1038,7 +972,6 @@ private fun AddPhysicalDeviceDialog(
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.Bold
                                     )
-
                                     Text(
                                         when {
                                             isAlwaysOn -> "Always On"
@@ -1057,9 +990,7 @@ private fun AddPhysicalDeviceDialog(
                 HorizontalDivider()
 
                 Card(
-                    colors = CardDefaults.cardColors(
-                        containerColor = SetupCardColor
-                    ),
+                    colors = CardDefaults.cardColors(containerColor = SetupCardColor),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -1067,7 +998,6 @@ private fun AddPhysicalDeviceDialog(
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text("Device Type: $selectedType")
-
                         Text(
                             "Physical Position: ${
                                 if (selectedColumn >= 0 && selectedRow >= 0) {
@@ -1092,7 +1022,6 @@ private fun AddPhysicalDeviceDialog(
                                 fontWeight = FontWeight.Bold,
                                 color = SetupGreen
                             )
-
                             Text(
                                 "GPIO: ${if (selectedGpio >= 0) selectedGpio else "Not assigned"}"
                             )
@@ -1118,13 +1047,11 @@ private fun AddPhysicalDeviceDialog(
                         }
 
                         selectedColumn !in 1..2 || selectedRow !in 0..1 -> {
-                            validationError =
-                                "Select an available switchable outlet."
+                            validationError = "Select an available switchable outlet."
                         }
 
                         (selectedColumn to selectedRow) in occupiedPositions -> {
-                            validationError =
-                                "That physical outlet is already registered."
+                            validationError = "That physical outlet is already registered."
                         }
 
                         else -> {
@@ -1149,9 +1076,7 @@ private fun AddPhysicalDeviceDialog(
     )
 }
 
-// ---------------------------------------------------------
 // ADD SENSOR DIALOG
-// ---------------------------------------------------------
 
 @Composable
 private fun AddSensorDialog(
@@ -1164,15 +1089,14 @@ private fun AddSensorDialog(
     var selectedColumn by remember { mutableIntStateOf(-1) }
     var selectedRow by remember { mutableIntStateOf(-1) }
     var validationError by remember { mutableStateOf<String?>(null) }
+    var sensorNameLimitWarning by remember { mutableStateOf(false) }
+    var sensorModelLimitWarning by remember { mutableStateOf(false) }
 
     val i2cAddress = if (selectedColumn >= 0) {
         "0x${(0x44 + selectedColumn).toString(16)}"
     } else {
         "Not selected"
     }
-
-    // Extract occupied matrix positions from registered sensor IDs.
-    // Example: sensor_12 means column 1, row 2.
 
     val occupiedPositions = registeredSensors.mapNotNull { sensor ->
         val position = sensor.id.removePrefix("sensor_")
@@ -1218,35 +1142,61 @@ private fun AddSensorDialog(
 
                 OutlinedTextField(
                     value = sensorName,
-                    onValueChange = {
-                        sensorName = it
-                        validationError = null
+                    onValueChange = { newValue ->
+                        if (newValue.length <= 30) {
+                            sensorName = newValue
+                            validationError = null
+                        } else {
+                            sensorNameLimitWarning = true
+                        }
                     },
-                    label = {
-                        Text("Sensor Name")
-                    },
-                    placeholder = {
-                        Text("e.g. Left Side")
-                    },
+                    label = { Text("Sensor Name") },
+                    placeholder = { Text("e.g. Left Side") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
 
+                if (sensorNameLimitWarning) {
+                    LaunchedEffect(sensorNameLimitWarning) {
+                        delay(2000)
+                        sensorNameLimitWarning = false
+                    }
+
+                    Text(
+                        "Maximum of 30 characters.",
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+
                 OutlinedTextField(
                     value = sensorModel,
-                    onValueChange = {
-                        sensorModel = it
-                        validationError = null
+                    onValueChange = { newValue ->
+                        if (newValue.length <= 30) {
+                            sensorModel = newValue
+                            validationError = null
+                        } else {
+                            sensorModelLimitWarning = true
+                        }
                     },
-                    label = {
-                        Text("Sensor Model")
-                    },
-                    placeholder = {
-                        Text("e.g. SHT31")
-                    },
+                    label = { Text("Sensor Model") },
+                    placeholder = { Text("e.g. SHT31") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+
+                if (sensorModelLimitWarning) {
+                    LaunchedEffect(sensorModelLimitWarning) {
+                        delay(2000)
+                        sensorModelLimitWarning = false
+                    }
+
+                    Text(
+                        "Maximum of 30 characters.",
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
 
                 HorizontalDivider()
 
@@ -1269,12 +1219,8 @@ private fun AddSensorDialog(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         repeat(4) { column ->
-
-                            val selected =
-                                selectedColumn == column && selectedRow == row
-
-                            val isOccupied =
-                                (column to row) in occupiedPositions
+                            val selected = selectedColumn == column && selectedRow == row
+                            val isOccupied = (column to row) in occupiedPositions
 
                             Button(
                                 onClick = {
@@ -1312,7 +1258,6 @@ private fun AddSensorDialog(
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.Bold
                                     )
-
                                     Text(
                                         when {
                                             isOccupied -> "Registered"
@@ -1330,9 +1275,7 @@ private fun AddSensorDialog(
                 HorizontalDivider()
 
                 Card(
-                    colors = CardDefaults.cardColors(
-                        containerColor = SetupCardColor
-                    ),
+                    colors = CardDefaults.cardColors(containerColor = SetupCardColor),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -1393,8 +1336,7 @@ private fun AddSensorDialog(
                         }
 
                         (selectedColumn to selectedRow) in occupiedPositions -> {
-                            validationError =
-                                "That physical port is already registered."
+                            validationError = "That physical port is already registered."
                         }
 
                         else -> {

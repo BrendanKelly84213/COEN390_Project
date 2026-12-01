@@ -1,4 +1,3 @@
-
 package com.example.frontend.screens
 
 import androidx.compose.foundation.background
@@ -15,6 +14,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.example.frontend.ui.theme.FrontendTheme
 import com.example.frontend.ui.theme.sageGreen
+import kotlinx.coroutines.delay
 
 @Composable
 fun LoginScreen(
@@ -27,6 +27,9 @@ fun LoginScreen(
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
+
+    var emailLimitWarning by remember { mutableStateOf(false) }
+    var passwordLimitWarning by remember { mutableStateOf(false) }
 
     val emailValid = email.trim().contains("@") &&
             email.trim().substringAfter("@").contains(".")
@@ -59,9 +62,13 @@ fun LoginScreen(
 
         OutlinedTextField(
             value = email,
-            onValueChange = {
-                email = it
-                onClearError()
+            onValueChange = { newText ->
+                if (newText.length <= 99) {
+                    email = newText
+                    onClearError()
+                } else {
+                    emailLimitWarning = true
+                }
             },
             label = { Text("Email Address") },
             modifier = Modifier.fillMaxWidth(),
@@ -72,13 +79,31 @@ fun LoginScreen(
             )
         )
 
+        if (emailLimitWarning) {
+            Text(
+                text = "Maximum of 99 characters.",
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            LaunchedEffect(emailLimitWarning) {
+                delay(2000)
+                emailLimitWarning = false
+            }
+        }
+
         Spacer(modifier = Modifier.height(16.dp))
 
         OutlinedTextField(
             value = password,
-            onValueChange = {
-                password = it
-                onClearError()
+            onValueChange = { newText ->
+                if (newText.length <= 99) {
+                    password = newText
+                    onClearError()
+                } else {
+                    passwordLimitWarning = true
+                }
             },
             label = { Text("Password") },
             modifier = Modifier.fillMaxWidth(),
@@ -102,6 +127,20 @@ fun LoginScreen(
                 }
             }
         )
+
+        if (passwordLimitWarning) {
+            Text(
+                text = "Maximum of 99 characters.",
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            LaunchedEffect(passwordLimitWarning) {
+                delay(2000)
+                passwordLimitWarning = false
+            }
+        }
 
         if (!errorMessage.isNullOrBlank()) {
             Spacer(modifier = Modifier.height(12.dp))
@@ -156,4 +195,3 @@ fun LoginScreen(
         }
     }
 }
-

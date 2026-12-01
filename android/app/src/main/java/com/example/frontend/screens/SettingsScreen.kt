@@ -1,4 +1,3 @@
-
 package com.example.frontend.screens
 
 import androidx.compose.foundation.layout.*
@@ -12,6 +11,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.Alignment
+import kotlinx.coroutines.delay
+
 import com.example.frontend.components.TopBar
 import com.example.frontend.data.UserRepository
 import com.google.firebase.auth.EmailAuthProvider
@@ -58,6 +60,12 @@ fun SettingsScreen(
     var passwordLoading by remember { mutableStateOf(false) }
     var passwordError by remember { mutableStateOf<String?>(null) }
     var passwordSuccess by remember { mutableStateOf<String?>(null) }
+
+    // Character limit warnings
+    var displayNameLimitWarning by remember { mutableStateOf(false) }
+    var currentPasswordLimitWarning by remember { mutableStateOf(false) }
+    var newPasswordLimitWarning by remember { mutableStateOf(false) }
+    var confirmPasswordLimitWarning by remember { mutableStateOf(false) }
 
     // Alert preferences
     var alertsEnabled by remember { mutableStateOf(true) }
@@ -181,7 +189,7 @@ fun SettingsScreen(
                 }
             }
 
-// GENERAL
+            // GENERAL
             SettingsSection(title = "General") {
 
                 SettingsToggle(
@@ -254,16 +262,33 @@ fun SettingsScreen(
 
                     OutlinedTextField(
                         value = editedDisplayName,
-                        onValueChange = {
-                            editedDisplayName = it
-                            profileError = null
-                            profileSuccess = null
+                        onValueChange = { newText ->
+                            if (newText.length <= 99) {
+                                editedDisplayName = newText
+                                profileError = null
+                                profileSuccess = null
+                            } else {
+                                displayNameLimitWarning = true
+                            }
                         },
                         label = { Text("Display Name") },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
                         enabled = !profileLoading
                     )
+
+                    if (displayNameLimitWarning) {
+                        Text(
+                            text = "Maximum of 99 characters.",
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+
+                        LaunchedEffect(displayNameLimitWarning) {
+                            delay(2000)
+                            displayNameLimitWarning = false
+                        }
+                    }
 
                     if (!profileError.isNullOrBlank()) {
                         Text(
@@ -378,10 +403,14 @@ fun SettingsScreen(
 
                     OutlinedTextField(
                         value = currentPassword,
-                        onValueChange = {
-                            currentPassword = it
-                            passwordError = null
-                            passwordSuccess = null
+                        onValueChange = { newText ->
+                            if (newText.length <= 99) {
+                                currentPassword = newText
+                                passwordError = null
+                                passwordSuccess = null
+                            } else {
+                                currentPasswordLimitWarning = true
+                            }
                         },
                         label = { Text("Current Password") },
                         modifier = Modifier.fillMaxWidth(),
@@ -390,12 +419,29 @@ fun SettingsScreen(
                         enabled = !passwordLoading
                     )
 
+                    if (currentPasswordLimitWarning) {
+                        Text(
+                            text = "Maximum of 99 characters.",
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+
+                        LaunchedEffect(currentPasswordLimitWarning) {
+                            delay(2000)
+                            currentPasswordLimitWarning = false
+                        }
+                    }
+
                     OutlinedTextField(
                         value = newPassword,
-                        onValueChange = {
-                            newPassword = it
-                            passwordError = null
-                            passwordSuccess = null
+                        onValueChange = { newText ->
+                            if (newText.length <= 99) {
+                                newPassword = newText
+                                passwordError = null
+                                passwordSuccess = null
+                            } else {
+                                newPasswordLimitWarning = true
+                            }
                         },
                         label = { Text("New Password") },
                         modifier = Modifier.fillMaxWidth(),
@@ -404,12 +450,29 @@ fun SettingsScreen(
                         enabled = !passwordLoading
                     )
 
+                    if (newPasswordLimitWarning) {
+                        Text(
+                            text = "Maximum of 99 characters.",
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+
+                        LaunchedEffect(newPasswordLimitWarning) {
+                            delay(2000)
+                            newPasswordLimitWarning = false
+                        }
+                    }
+
                     OutlinedTextField(
                         value = confirmPassword,
-                        onValueChange = {
-                            confirmPassword = it
-                            passwordError = null
-                            passwordSuccess = null
+                        onValueChange = { newText ->
+                            if (newText.length <= 99) {
+                                confirmPassword = newText
+                                passwordError = null
+                                passwordSuccess = null
+                            } else {
+                                confirmPasswordLimitWarning = true
+                            }
                         },
                         label = { Text("Confirm New Password") },
                         modifier = Modifier.fillMaxWidth(),
@@ -417,6 +480,19 @@ fun SettingsScreen(
                         visualTransformation = PasswordVisualTransformation(),
                         enabled = !passwordLoading
                     )
+
+                    if (confirmPasswordLimitWarning) {
+                        Text(
+                            text = "Maximum of 99 characters.",
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+
+                        LaunchedEffect(confirmPasswordLimitWarning) {
+                            delay(2000)
+                            confirmPasswordLimitWarning = false
+                        }
+                    }
 
                     if (!passwordError.isNullOrBlank()) {
                         Text(
@@ -585,7 +661,7 @@ private fun SettingsToggle(
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+        verticalAlignment = Alignment.CenterVertically
     ) {
         Column(
             modifier = Modifier
@@ -628,7 +704,7 @@ private fun SettingsAction(
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+        verticalAlignment = Alignment.CenterVertically
     ) {
         Column(
             modifier = Modifier

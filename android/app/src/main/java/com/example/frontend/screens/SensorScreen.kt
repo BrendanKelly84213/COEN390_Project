@@ -1,4 +1,3 @@
-
 package com.example.frontend.screens
 
 import androidx.compose.foundation.layout.*
@@ -13,6 +12,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.tooling.preview.Preview
+import kotlinx.coroutines.delay
 
 import com.example.frontend.data.SensorThresholds
 import com.example.frontend.components.TopBar
@@ -70,6 +70,12 @@ fun SensorScreen(
         mutableStateOf("80.0")
     }
 
+    // 30-character limit warnings
+    var minTemperatureLimitWarning by remember { mutableStateOf(false) }
+    var maxTemperatureLimitWarning by remember { mutableStateOf(false) }
+    var minHumidityLimitWarning by remember { mutableStateOf(false) }
+    var maxHumidityLimitWarning by remember { mutableStateOf(false) }
+
     var validationError by remember {
         mutableStateOf<String?>(null)
     }
@@ -106,8 +112,6 @@ fun SensorScreen(
 
         if (repository != null) {
 
-            // Listen for live sensor readings across all terrariums.
-            // Filter using both the sensor ID and terrarium ID.
             sensorListener = repository.listenToLatest(
                 onUpdate = { readings ->
                     sensor = readings.firstOrNull {
@@ -123,7 +127,6 @@ fun SensorScreen(
                 }
             )
 
-            // Listen to the selected sensor's nested measurements.
             historyListener = repository.listenToHistory(
                 terrariumId = terrariumId,
                 sensorId = sensorId,
@@ -419,16 +422,54 @@ fun SensorScreen(
                         ThresholdField(
                             label = "Min (°C)",
                             value = minTemperature,
-                            onValueChange = { minTemperature = it },
+                            onValueChange = { newText ->
+                                if (newText.length <= 30) {
+                                    minTemperature = newText
+                                } else {
+                                    minTemperatureLimitWarning = true
+                                }
+                            },
                             modifier = Modifier.weight(1f)
                         )
 
                         ThresholdField(
                             label = "Max (°C)",
                             value = maxTemperature,
-                            onValueChange = { maxTemperature = it },
+                            onValueChange = { newText ->
+                                if (newText.length <= 30) {
+                                    maxTemperature = newText
+                                } else {
+                                    maxTemperatureLimitWarning = true
+                                }
+                            },
                             modifier = Modifier.weight(1f)
                         )
+                    }
+
+                    if (minTemperatureLimitWarning) {
+                        Text(
+                            text = "Maximum of 30 characters.",
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+
+                        LaunchedEffect(minTemperatureLimitWarning) {
+                            delay(2000)
+                            minTemperatureLimitWarning = false
+                        }
+                    }
+
+                    if (maxTemperatureLimitWarning) {
+                        Text(
+                            text = "Maximum of 30 characters.",
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+
+                        LaunchedEffect(maxTemperatureLimitWarning) {
+                            delay(2000)
+                            maxTemperatureLimitWarning = false
+                        }
                     }
 
                     HorizontalDivider()
@@ -447,16 +488,54 @@ fun SensorScreen(
                         ThresholdField(
                             label = "Min (%)",
                             value = minHumidity,
-                            onValueChange = { minHumidity = it },
+                            onValueChange = { newText ->
+                                if (newText.length <= 30) {
+                                    minHumidity = newText
+                                } else {
+                                    minHumidityLimitWarning = true
+                                }
+                            },
                             modifier = Modifier.weight(1f)
                         )
 
                         ThresholdField(
                             label = "Max (%)",
                             value = maxHumidity,
-                            onValueChange = { maxHumidity = it },
+                            onValueChange = { newText ->
+                                if (newText.length <= 30) {
+                                    maxHumidity = newText
+                                } else {
+                                    maxHumidityLimitWarning = true
+                                }
+                            },
                             modifier = Modifier.weight(1f)
                         )
+                    }
+
+                    if (minHumidityLimitWarning) {
+                        Text(
+                            text = "Maximum of 30 characters.",
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+
+                        LaunchedEffect(minHumidityLimitWarning) {
+                            delay(2000)
+                            minHumidityLimitWarning = false
+                        }
+                    }
+
+                    if (maxHumidityLimitWarning) {
+                        Text(
+                            text = "Maximum of 30 characters.",
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+
+                        LaunchedEffect(maxHumidityLimitWarning) {
+                            delay(2000)
+                            maxHumidityLimitWarning = false
+                        }
                     }
 
                     // Validation error

@@ -29,6 +29,7 @@ import com.example.frontend.data.SensorRepository
 import com.example.frontend.data.TerrariumRepository
 import com.example.frontend.ui.theme.sageGreen
 import com.google.firebase.firestore.ListenerRegistration
+import kotlinx.coroutines.delay
 
 @Composable
 fun TerrariumScreen(
@@ -123,8 +124,6 @@ fun TerrariumScreen(
     val devicesWithStates = assignedDevices.map { device ->
         val physicalOutlet = availableOutlets.firstOrNull { it.id == device.id }
         device.copy(
-            // The Pi reports the physical relay state through the inventory document.
-            // The requested state is stored with the terrarium's device configuration.
             actualState = physicalOutlet?.actualState ?: false,
             desiredState = physicalOutlet?.desiredState ?: false
         )
@@ -140,9 +139,11 @@ fun TerrariumScreen(
         containerColor = sageGreen,
         topBar = {
             TopBar(
-                onTerrariumClick = {terrariumId ->
-                    onTerrariumClick(terrariumId)}
-            ) }
+                onTerrariumClick = { terrariumId ->
+                    onTerrariumClick(terrariumId)
+                }
+            )
+        }
     ) { innerPadding ->
         LazyColumn(
             modifier = Modifier
@@ -162,7 +163,9 @@ fun TerrariumScreen(
                 Text("Livestream", style = MaterialTheme.typography.titleMedium)
                 Card(
                     onClick = onLivestreamClick,
-                    modifier = Modifier.fillMaxWidth().height(200.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(200.dp),
                     colors = CardDefaults.cardColors(
                         containerColor = MaterialTheme.colorScheme.surface
                     )
@@ -177,7 +180,6 @@ fun TerrariumScreen(
                 }
             }
 
-            // The controls are generated from the devices assigned to this terrarium.
             item {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
@@ -281,6 +283,7 @@ fun TerrariumScreen(
                     onSensorSelected = { sensorId ->
                         val supportsSensorRange = device.type.equals("Heat", true) ||
                                 device.type.equals("Humidity", true)
+
                         deviceRepository.saveDeviceConfiguration(
                             terrariumId = terrariumId,
                             outletId = device.id,
@@ -354,8 +357,6 @@ fun TerrariumScreen(
                                                 ?: "Unable to remove device from terrarium."
                                         }
                                     )
-                                    // The repository reports failures only. The devices listener
-                                    // removes the card once the transaction succeeds.
                                     showRemoveConfirmation = false
                                     isRemoving = false
                                 }
@@ -374,7 +375,9 @@ fun TerrariumScreen(
                             TextButton(
                                 enabled = !isRemoving,
                                 onClick = { showRemoveConfirmation = false }
-                            ) { Text("Cancel") }
+                            ) {
+                                Text("Cancel")
+                            }
                         }
                     )
                 }
@@ -412,7 +415,9 @@ fun TerrariumScreen(
             }
 
             if (sensors.isEmpty() && errorMessage == null) {
-                item { Text("No sensors found for this terrarium.") }
+                item {
+                    Text("No sensors found for this terrarium.")
+                }
             }
 
             items(sensors, key = { it.id }) { sensor ->
@@ -527,7 +532,9 @@ fun TerrariumScreen(
                             TextButton(
                                 enabled = !isRemoving,
                                 onClick = { showRemoveConfirmation = false }
-                            ) { Text("Cancel") }
+                            ) {
+                                Text("Cancel")
+                            }
                         }
                     )
                 }
@@ -591,13 +598,17 @@ fun TerrariumScreen(
                             },
                             onError = { exception ->
                                 isAssigningSensor = false
-                                errorMessage = exception.message ?: "Failed to assign sensor."
+                                errorMessage = exception.message
+                                    ?: "Failed to assign sensor."
                             }
                         )
                     }
                 ) {
                     if (isAssigningSensor) {
-                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                        CircularProgressIndicator(
+                            Modifier.size(18.dp),
+                            strokeWidth = 2.dp
+                        )
                     } else {
                         Text("Assign")
                     }
@@ -607,7 +618,9 @@ fun TerrariumScreen(
                 TextButton(
                     enabled = !isAssigningSensor,
                     onClick = { showAddSensorDialog = false }
-                ) { Text("Cancel") }
+                ) {
+                    Text("Cancel")
+                }
             }
         )
     }
@@ -648,7 +661,9 @@ fun TerrariumScreen(
                                             Column {
                                                 Text(outlet.name.ifBlank { outlet.id })
                                                 Text(
-                                                    outlet.type.ifBlank { "Device type not specified" },
+                                                    outlet.type.ifBlank {
+                                                        "Device type not specified"
+                                                    },
                                                     style = MaterialTheme.typography.bodySmall,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
@@ -673,7 +688,10 @@ fun TerrariumScreen(
                                     Modifier.padding(12.dp),
                                     verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    Text("Selected Device", style = MaterialTheme.typography.titleSmall)
+                                    Text(
+                                        "Selected Device",
+                                        style = MaterialTheme.typography.titleSmall
+                                    )
                                     Text("Name: ${outlet.name}")
                                     Text("Type: ${outlet.type.ifBlank { "Not specified" }}")
                                     Text("Physical ID: ${outlet.id}")
@@ -710,7 +728,10 @@ fun TerrariumScreen(
                     }
                 ) {
                     if (isAssigningDevice) {
-                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                        CircularProgressIndicator(
+                            Modifier.size(18.dp),
+                            strokeWidth = 2.dp
+                        )
                     } else {
                         Text("Assign")
                     }
@@ -723,7 +744,9 @@ fun TerrariumScreen(
                         showAddDeviceDialog = false
                         selectedOutletId = ""
                     }
-                ) { Text("Cancel") }
+                ) {
+                    Text("Cancel")
+                }
             }
         )
     }
@@ -768,7 +791,8 @@ private fun EnvironmentControlRow(
             )
             Spacer(Modifier.width(8.dp))
             Switch(
-                checked = if (device.controlModeAuto) device.actualState else device.desiredState,
+                checked = if (device.controlModeAuto) device.actualState
+                else device.desiredState,
                 onCheckedChange = onManualStateChange,
                 enabled = !device.controlModeAuto
             )
@@ -777,10 +801,18 @@ private fun EnvironmentControlRow(
     }
 
     var expanded by remember(device.id) { mutableStateOf(false) }
-    var powerOnHour by remember(device.id) { mutableIntStateOf((device.powerOnTime / 100).coerceIn(0, 23)) }
-    var powerOnMinute by remember(device.id) { mutableIntStateOf((device.powerOnTime % 100).coerceIn(0, 59)) }
-    var powerOffHour by remember(device.id) { mutableIntStateOf((device.powerOffTime / 100).coerceIn(0, 23)) }
-    var powerOffMinute by remember(device.id) { mutableIntStateOf((device.powerOffTime % 100).coerceIn(0, 59)) }
+    var powerOnHour by remember(device.id) {
+        mutableIntStateOf((device.powerOnTime / 100).coerceIn(0, 23))
+    }
+    var powerOnMinute by remember(device.id) {
+        mutableIntStateOf((device.powerOnTime % 100).coerceIn(0, 59))
+    }
+    var powerOffHour by remember(device.id) {
+        mutableIntStateOf((device.powerOffTime / 100).coerceIn(0, 23))
+    }
+    var powerOffMinute by remember(device.id) {
+        mutableIntStateOf((device.powerOffTime % 100).coerceIn(0, 59))
+    }
 
     var scheduleError by remember(device.id) { mutableStateOf<String?>(null) }
 
@@ -1003,7 +1035,6 @@ private fun WheelTimePicker(
     }
 }
 
-
 @Composable
 private fun DeviceStatusCard(
     device: TerrariumDevice,
@@ -1015,9 +1046,32 @@ private fun DeviceStatusCard(
 ) {
     var expanded by remember(device.id) { mutableStateOf(false) }
     var sensorMenuExpanded by remember(device.id) { mutableStateOf(false) }
-    var lowText by remember(device.id) { mutableStateOf(device.sensorThresholdLow.toString()) }
-    var highText by remember(device.id) { mutableStateOf(device.sensorThresholdHigh.toString()) }
+    var lowText by remember(device.id) {
+        mutableStateOf(device.sensorThresholdLow.toString())
+    }
+    var highText by remember(device.id) {
+        mutableStateOf(device.sensorThresholdHigh.toString())
+    }
     var rangeError by remember(device.id) { mutableStateOf<String?>(null) }
+
+    // Character-limit warnings for the two operating-range fields.
+    var lowLimitWarning by remember(device.id) { mutableStateOf(false) }
+    var highLimitWarning by remember(device.id) { mutableStateOf(false) }
+
+    LaunchedEffect(lowLimitWarning) {
+        if (lowLimitWarning) {
+            delay(2000)
+            lowLimitWarning = false
+        }
+    }
+
+    LaunchedEffect(highLimitWarning) {
+        if (highLimitWarning) {
+            delay(2000)
+            highLimitWarning = false
+        }
+    }
+
     LaunchedEffect(device.sensorThresholdLow, device.sensorThresholdHigh) {
         lowText = device.sensorThresholdLow.toString()
         highText = device.sensorThresholdHigh.toString()
@@ -1035,7 +1089,9 @@ private fun DeviceStatusCard(
 
     Card(
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surface
+        )
     ) {
         Column(
             modifier = Modifier.padding(12.dp),
@@ -1079,7 +1135,10 @@ private fun DeviceStatusCard(
                     )
                 }
                 Spacer(Modifier.width(4.dp))
-                IconButton(onClick = onRemoveClick, modifier = Modifier.size(36.dp)) {
+                IconButton(
+                    onClick = onRemoveClick,
+                    modifier = Modifier.size(36.dp)
+                ) {
                     Icon(
                         Icons.Default.Delete,
                         contentDescription = "Remove device from terrarium",
@@ -1099,10 +1158,14 @@ private fun DeviceStatusCard(
                 HorizontalDivider()
                 Text("Device Specifications", style = MaterialTheme.typography.titleSmall)
                 Text("Outlet ID: ${device.id}", style = MaterialTheme.typography.bodySmall)
-                Text("Actual state: ${if (device.actualState) "ON" else "OFF"}",
-                    style = MaterialTheme.typography.bodySmall)
-                Text("Desired state: ${if (device.desiredState) "ON" else "OFF"}",
-                    style = MaterialTheme.typography.bodySmall)
+                Text(
+                    "Actual state: ${if (device.actualState) "ON" else "OFF"}",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                Text(
+                    "Desired state: ${if (device.desiredState) "ON" else "OFF"}",
+                    style = MaterialTheme.typography.bodySmall
+                )
 
                 if (!isLight) {
                     HorizontalDivider()
@@ -1150,7 +1213,10 @@ private fun DeviceStatusCard(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Column(Modifier.weight(1f)) {
-                                    Text("Automatic control", style = MaterialTheme.typography.titleSmall)
+                                    Text(
+                                        "Automatic control",
+                                        style = MaterialTheme.typography.titleSmall
+                                    )
                                     Text(
                                         if (device.controlModeAuto) {
                                             "The sensor controls this device."
@@ -1202,30 +1268,63 @@ private fun DeviceStatusCard(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                             OutlinedTextField(
                                 value = lowText,
-                                onValueChange = {
-                                    lowText = it
-                                    rangeError = null
+                                onValueChange = { newValue ->
+                                    if (newValue.length <= 30) {
+                                        lowText = newValue
+                                        rangeError = null
+                                    } else {
+                                        lowLimitWarning = true
+                                    }
                                 },
                                 modifier = Modifier.weight(1f),
                                 label = { Text("Minimum ($rangeUnit)") },
                                 singleLine = true,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Decimal
+                                )
                             )
+
                             OutlinedTextField(
                                 value = highText,
-                                onValueChange = {
-                                    highText = it
-                                    rangeError = null
+                                onValueChange = { newValue ->
+                                    if (newValue.length <= 30) {
+                                        highText = newValue
+                                        rangeError = null
+                                    } else {
+                                        highLimitWarning = true
+                                    }
                                 },
                                 modifier = Modifier.weight(1f),
                                 label = { Text("Maximum ($rangeUnit)") },
                                 singleLine = true,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Decimal
+                                )
                             )
                         }
+
+                        if (lowLimitWarning) {
+                            Text(
+                                "Maximum of 30 characters.",
+                                color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+
+                        if (highLimitWarning) {
+                            Text(
+                                "Maximum of 30 characters.",
+                                color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+
                         if (rangeError != null) {
                             Text(
                                 rangeError ?: "",
@@ -1233,15 +1332,21 @@ private fun DeviceStatusCard(
                                 style = MaterialTheme.typography.bodySmall
                             )
                         }
+
                         Button(
                             onClick = {
                                 val low = lowText.toDoubleOrNull()
                                 val high = highText.toDoubleOrNull()
+
                                 when {
                                     low == null || high == null ->
-                                        rangeError = "Enter valid numeric minimum and maximum values."
+                                        rangeError =
+                                            "Enter valid numeric minimum and maximum values."
+
                                     low >= high ->
-                                        rangeError = "The minimum must be lower than the maximum."
+                                        rangeError =
+                                            "The minimum must be lower than the maximum."
+
                                     else -> {
                                         onSaveRange(low, high)
                                         rangeError = null
