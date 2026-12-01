@@ -22,6 +22,7 @@ import com.example.frontend.data.SensorRepository
 import com.example.frontend.data.Terrarium
 import com.example.frontend.data.TerrariumRepository
 import com.example.frontend.ui.theme.lightGreen
+import kotlinx.coroutines.delay
 
 @Composable
 fun DashboardScreen(
@@ -49,6 +50,10 @@ fun DashboardScreen(
 
     var errorMessage by remember {
         mutableStateOf<String?>(null)
+    }
+
+    var nameLimitWarning by remember {
+        mutableStateOf(false)
     }
 
     var isCreating by remember {
@@ -173,6 +178,7 @@ fun DashboardScreen(
                         onClick = {
                             terrariumName = ""
                             errorMessage = null
+                            nameLimitWarning = false
                             showCreateDialog = true
                         },
                         colors = ButtonDefaults.textButtonColors(
@@ -337,9 +343,13 @@ fun DashboardScreen(
 
                     OutlinedTextField(
                         value = terrariumName,
-                        onValueChange = {
-                            terrariumName = it
-                            errorMessage = null
+                        onValueChange = { newText ->
+                            if (newText.length <= 30) {
+                                terrariumName = newText
+                                errorMessage = null
+                            } else {
+                                nameLimitWarning = true
+                            }
                         },
                         label = {
                             Text("Terrarium Name")
@@ -347,6 +357,19 @@ fun DashboardScreen(
                         singleLine = true,
                         enabled = !isCreating
                     )
+
+                    if (nameLimitWarning) {
+                        Text(
+                            text = "Maximum of 30 characters.",
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+
+                        LaunchedEffect(nameLimitWarning) {
+                            delay(2000)
+                            nameLimitWarning = false
+                        }
+                    }
 
                     errorMessage?.let {
                         Text(
