@@ -1,8 +1,10 @@
 package com.example.frontend.data
 
+
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
+import com.google.firebase.firestore.FieldValue
 
 // ---------------------------------------------------------
 // PHYSICAL OUTLET INVENTORY
@@ -17,7 +19,8 @@ data class AvailableOutlet(
     val physicalRow: Int = -1,
     val assignedTerrariumId: String = "",
     val actualState: Boolean = false,
-    val desiredState: Boolean = false
+    val desiredState: Boolean = false,
+    val gpio: Int = -1,
 )
 
 // ---------------------------------------------------------
@@ -29,6 +32,7 @@ data class TerrariumDevice(
     val name: String = "",
     val terrariumId: String = "",
     val type: String = "",
+    val gpio: Int = -1,
     val controlModeAuto: Boolean = false,
     val sensorId: String = "",
     val sensorThresholdLow: Double = 0.0,
@@ -53,6 +57,13 @@ class DeviceRepository(
         terrariumsCollection
             .document(terrariumId)
             .collection("outlets")
+
+    private val gpioMap = mapOf(
+        "10" to 17,
+        "11" to 27,
+        "20" to 22,
+        "21" to 23
+    )
 
     // ---------------------------------------------------------
     // REGISTER A PHYSICAL DEVICE
@@ -144,11 +155,10 @@ class DeviceRepository(
                         ?.toInt() ?: -1,
                     physicalRow = (document.get("physical_row") as? Number)
                         ?.toInt() ?: -1,
+                    gpio = (document.get("gpio") as? Number)?.toInt() ?: -1,
                     assignedTerrariumId =
                         document.getString("assigned_terrarium_id") ?: "",
-                    actualState = document.getBoolean("actualState") ?: false,
-                    desiredState = document.getBoolean("desiredState") ?: false
-                )
+                    actualState = document.getBoolean("actualState") ?: false,)
             } ?: emptyList()
 
             onUpdate(
@@ -195,7 +205,7 @@ class DeviceRepository(
         type: String = "",
         controlModeAuto: Boolean = false,
         onSuccess: () -> Unit = {},
-        onError: (Exception) -> Unit = {}
+        onError: (Exception) -> Unit = {},
     ) {
         if (outletId.isBlank() || terrariumId.isBlank()) {
             onError(IllegalArgumentException("Invalid device information."))
@@ -243,26 +253,41 @@ class DeviceRepository(
             // Always use the registered physical device's name and type.
             val registeredName = inventory.getString("name") ?: name
             val registeredType = inventory.getString("type") ?: type
+            val physicalColumn =
+                (inventory.get("physical_column") as? Number)?.toInt() ?: -1
+
+            val physicalRow =
+                (inventory.get("physical_row") as? Number)?.toInt() ?: -1
+
+            val position = "$physicalColumn$physicalRow"
+
+            val gpio = gpioMap[position]
+                ?: throw IllegalStateException(
+                    "No GPIO mapping exists for position $position."
+                )
 
             if (registeredName.isBlank() || registeredType.isBlank()) {
                 throw IllegalStateException(
                     "The registered device is missing its name or type."
                 )
             }
-
             val deviceData = mapOf(
                 "outlet_id" to outletId,
                 "name" to registeredName,
                 "terrariumId" to terrariumId,
                 "type" to registeredType,
+                "gpio" to gpio,
+                "switchable" to (inventory.getBoolean("switchable") ?: true),
+                "actualState" to (inventory.getBoolean("actualState") ?: false),
+                "desiredState" to (inventory.getBoolean("desiredState") ?: false),
                 "controlModeAuto" to controlModeAuto,
                 "sensorId" to "",
                 "sensorThresholdLow" to 0.0,
                 "sensorThresholdHigh" to 0.0,
                 "powerOnTime" to 800,
-                "powerOffTime" to 2000
+                "powerOffTime" to 2000,
+                "updated_at" to FieldValue.serverTimestamp()
             )
-
             transaction.set(deviceReference, deviceData)
             transaction.update(
                 inventoryReference,
@@ -653,7 +678,8 @@ class DeviceRepository(
             sensorThresholdHigh =
                 (document.get("sensorThresholdHigh") as? Number)?.toDouble() ?: 0.0,
             powerOnTime = (document.get("powerOnTime") as? Number)?.toInt() ?: 800,
-            powerOffTime = (document.get("powerOffTime") as? Number)?.toInt() ?: 2000
+            powerOffTime = (document.get("powerOffTime") as? Number)?.toInt() ?: 2000,
+            gpio = (document.get("gpio") as? Number)?.toInt() ?: -1,
         )
     }
 }
