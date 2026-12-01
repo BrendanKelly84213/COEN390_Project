@@ -2,6 +2,7 @@
 import asyncio
 import logging
 import os
+import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 
@@ -9,8 +10,10 @@ from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 
 from .alerts import AlertMonitor
-from .firebase_store import FirebaseStore
-from .sht31 import read_all_sensors
+from .control import OutletControlResult, OutletController
+from .firebase_store import FirebaseStore, UploadScheduler
+from .models import TerrariumConfig
+from .sht31 import read_all_sensors, read_configured_sensors
 
 log = logging.getLogger("sensor-api")
 POLL_INTERVAL_S = float(os.getenv("POLL_INTERVAL_S", "2"))
@@ -20,8 +23,13 @@ class SensorReading(BaseModel):
     id: str
     bus_num: int
     address: str
-    temperature_c: float
-    humidity_pct: float
+    temperature_c: float | None = None
+    humidity_pct: float | None = None
+    terrarium_id: str | None = None
+    display_name: str | None = None
+    model: str | None = None
+    type: str | None = None
+    outlet_id: str | None = None
 
 
 class SensorBundle(BaseModel):
@@ -126,14 +134,24 @@ async def poll_loop(app: FastAPI):
                 except Exception:
                     log.exception("Unexpected Firebase upload error")
 
+async def poll_loop(app: FastAPI):
+    """Read sensors and apply outlet control in the background."""
+    while True:
+        await poll_once(app)
         await asyncio.sleep(POLL_INTERVAL_S)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     app.state.latest = None
+    app.state.terrariums = []
+    app.state.outlet_results = []
     app.state.firebase = FirebaseStore.from_env()
     app.state.alert_monitor = AlertMonitor.from_env()
+    app.state.outlet_controller = OutletController.from_env()
+    app.state.upload_scheduler = UploadScheduler.from_env()
+    if app.state.firebase.enabled:
+        await asyncio.to_thread(app.state.firebase.start_listeners)
     task = asyncio.create_task(poll_loop(app))
     try:
         yield
@@ -143,9 +161,11 @@ async def lifespan(app: FastAPI):
             await task
         except asyncio.CancelledError:
             pass
+        app.state.firebase.stop_listeners()
+        app.state.outlet_controller.cleanup()
 
 
-app = FastAPI(title="Sensor API", version="1.0.0", lifespan=lifespan)
+app = FastAPI(title="Sensor API", version="2.1.0", lifespan=lifespan)
 
 
 @app.get("/api/v1/sensor_data", response_model=SensorBundle)

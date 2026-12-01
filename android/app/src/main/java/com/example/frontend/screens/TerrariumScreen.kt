@@ -35,7 +35,7 @@ fun TerrariumScreen(
     terrariumId: String,
     onBackClick: () -> Unit = {},
     onLivestreamClick: () -> Unit = {},
-    onProfileClick: () -> Unit = {},
+    onTerrariumClick: (String) -> Unit = {},
     onSensorClick: (String, String) -> Unit = { _, _ -> },
     onAddSensorClick: () -> Unit = {}
 ) {
@@ -138,9 +138,11 @@ fun TerrariumScreen(
 
     Scaffold(
         containerColor = sageGreen,
-        topBar = { TopBar(
-            onBackClick = onBackClick
-        ) }
+        topBar = {
+            TopBar(
+                onTerrariumClick = {terrariumId ->
+                    onTerrariumClick(terrariumId)}
+            ) }
     ) { innerPadding ->
         LazyColumn(
             modifier = Modifier

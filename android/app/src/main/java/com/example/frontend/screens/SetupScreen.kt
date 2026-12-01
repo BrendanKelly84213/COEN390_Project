@@ -1,4 +1,3 @@
-
 package com.example.frontend.screens
 
 import android.util.Log
@@ -29,6 +28,7 @@ private val SetupCardColor = Color(0xFFF5F7F4)
 
 @Composable
 fun SetupScreen(
+    onTerrariumClick: (String) -> Unit = {},
     onBackClick: () -> Unit = {},
     onSensorClick: (String, String) -> Unit = { _, _ -> }
 ) {
@@ -145,7 +145,10 @@ fun SetupScreen(
     Column(
         modifier = Modifier.fillMaxSize()
     ) {
-        TopBar()
+        TopBar(
+            onTerrariumClick = {terrariumId ->
+                onTerrariumClick(terrariumId)}
+        )
 
         Column(
             modifier = Modifier
@@ -711,6 +714,12 @@ private fun SetupOutletCard(
                 color = Color.Gray
             )
 
+            Text(
+                "Physical Position: (${outlet.physicalColumn}, ${outlet.physicalRow})",
+                style = MaterialTheme.typography.bodySmall,
+                color = Color.Gray
+            )
+
             HorizontalDivider()
 
             Row(
@@ -1070,10 +1079,22 @@ private fun AddPhysicalDeviceDialog(
                         )
 
                         if (selectedColumn >= 0 && selectedRow >= 0) {
+                            val selectedGpio = when (selectedColumn to selectedRow) {
+                                1 to 0 -> 17
+                                1 to 1 -> 19
+                                2 to 0 -> 24
+                                2 to 1 -> 25
+                                else -> -1
+                            }
+
                             Text(
                                 "Generated Outlet ID: outlet_${selectedColumn}_${selectedRow}",
                                 fontWeight = FontWeight.Bold,
                                 color = SetupGreen
+                            )
+
+                            Text(
+                                "GPIO: ${if (selectedGpio >= 0) selectedGpio else "Not assigned"}"
                             )
                         }
                     }

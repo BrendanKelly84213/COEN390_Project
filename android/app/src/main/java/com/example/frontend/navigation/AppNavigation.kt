@@ -12,7 +12,6 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
-
 import com.example.frontend.components.BottomBar
 import com.example.frontend.data.AuthRepository
 import com.example.frontend.screens.DashboardScreen
@@ -48,6 +47,12 @@ fun AppNavigation() {
 
     // Only show the bottom navigation after login.
     val showBottomBar = currentRoute !in listOf("login", "signup")
+
+    val openTerrarium: (String) -> Unit = { terrariumId ->
+        navController.navigate("terrarium/${Uri.encode(terrariumId)}") {
+            launchSingleTop = true
+        }
+    }
 
     Scaffold(
         bottomBar = {
@@ -249,11 +254,8 @@ fun AppNavigation() {
                         }
                     },
 
-                    onProfileClick = {
-                        navController.navigate("settings") {
-                            launchSingleTop = true
-                        }
-                    }
+                    onTerrariumClick = openTerrarium
+
                 )
             }
 
@@ -285,7 +287,8 @@ fun AppNavigation() {
 
                     onBackClick = {
                         navController.popBackStack()
-                    }
+                    },
+                    onTerrariumClick = openTerrarium
                 )
             }
 
@@ -301,19 +304,18 @@ fun AppNavigation() {
                         navController.navigate(
                             "sensor/${Uri.encode(terrariumId)}/${Uri.encode(sensorId)}"
                         )
-                    }
+                    },
+                    onTerrariumClick = openTerrarium
                 )
             }
 
             // -------------------------------------------------
             // SETTINGS
             // -------------------------------------------------
-
             composable("settings") {
 
                 SettingsScreen(
                     onLogoutClick = {
-
                         // End the Firebase session.
                         authRepository.signOut()
 
@@ -324,7 +326,8 @@ fun AppNavigation() {
                             }
                             launchSingleTop = true
                         }
-                    }
+                    },
+                    onTerrariumClick = openTerrarium
                 )
             }
         }

@@ -14,7 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.Alignment
-
+import com.example.frontend.navigation.AppNavigation
 import com.example.frontend.components.TopBar
 import com.example.frontend.components.TerrariumCard
 import com.example.frontend.data.SensorReading
@@ -142,7 +142,9 @@ fun DashboardScreen(
     Scaffold(
         modifier = Modifier.background(lightGreen),
         topBar = {
-            TopBar()
+            TopBar(
+                onTerrariumClick = onTerrariumClick
+            )
         }
     ) { innerPadding ->
 

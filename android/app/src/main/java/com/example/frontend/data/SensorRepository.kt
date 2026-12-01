@@ -7,6 +7,9 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.SetOptions
+import com.google.firebase.firestore.QuerySnapshot
+import com.google.android.gms.tasks.Tasks
 
 data class SensorThresholds(
     val minTemperature: Double,
@@ -488,22 +491,120 @@ class SensorRepository(
     ): ListenerRegistration {
         val uid = currentUserId()
 
-        return firestore.collection(ALERTS_COLLECTION)
+        val uid = currentUserId()
+
+        val lock = Any()
+
+        val childListeners = mutableMapOf<String, ListenerRegistration>()
+        val alertsByTerrarium = mutableMapOf<String, List<SensorAlert>>()
+        val terrariumNames = mutableMapOf<String, String>()
+
+        fun publishAlerts() {
+            val combinedAlerts = synchronized(lock) {
+                alertsByTerrarium.values
+                    .flatten()
+                    .sortedByDescending {
+                        it.recordedAt?.time ?: 0L
+                    }
+                    .take(DEFAULT_ALERT_LIMIT.toInt())
+            }
+
+            onUpdate(combinedAlerts)
+        }
+
+        val terrariumListener = terrariumsCollection
             .whereEqualTo("userId", uid)
-            .orderBy("timestamp", Query.Direction.DESCENDING)
-            .limit(DEFAULT_ALERT_LIMIT)
             .addSnapshotListener { snapshot, error ->
                 if (error != null) {
                     onError(error)
                     return@addSnapshotListener
                 }
 
-                val alerts = snapshot?.documents
-                    ?.mapNotNull { toSensorAlert(it) }
-                    ?: emptyList()
+                val terrariumDocuments = snapshot?.documents ?: emptyList()
 
-                onUpdate(alerts)
+                val activeTerrariumIds =
+                    terrariumDocuments.map { it.id }.toSet()
+
+                synchronized(lock) {
+
+                    // Remove listeners for deleted or inaccessible terrariums.
+                    val removedIds = childListeners.keys
+                        .filter { it !in activeTerrariumIds }
+
+                    removedIds.forEach { terrariumId ->
+                        childListeners.remove(terrariumId)?.remove()
+                        alertsByTerrarium.remove(terrariumId)
+                        terrariumNames.remove(terrariumId)
+                    }
+
+                    // Listen to the alerts subcollection of each terrarium.
+                    terrariumDocuments.forEach { terrariumDocument ->
+
+                        val terrariumId = terrariumDocument.id
+
+                        val terrariumName =
+                            terrariumDocument.getString("name")
+                                ?: terrariumId
+
+                        terrariumNames[terrariumId] = terrariumName
+
+                        if (!childListeners.containsKey(terrariumId)) {
+
+                            val listener = terrariumDocument.reference
+                                .collection(ALERTS_COLLECTION)
+                                .orderBy(
+                                    "timestamp",
+                                    Query.Direction.DESCENDING
+                                )
+                                .limit(DEFAULT_ALERT_LIMIT)
+                                .addSnapshotListener { alertSnapshot, alertError ->
+
+                                    if (alertError != null) {
+                                        onError(alertError)
+                                        return@addSnapshotListener
+                                    }
+
+                                    val alerts = alertSnapshot?.documents
+                                        ?.mapNotNull { document ->
+                                            toSensorAlert(
+                                                document = document,
+                                                terrariumId = terrariumId,
+                                                terrariumName = terrariumName
+                                            )
+                                        }
+                                        ?: emptyList()
+
+                                    synchronized(lock) {
+                                        alertsByTerrarium[terrariumId] = alerts
+                                    }
+
+                                    publishAlerts()
+                                }
+
+                            childListeners[terrariumId] = listener
+                        }
+                    }
+                }
+
+                publishAlerts()
             }
+
+        // Removing this registration also removes all child listeners.
+        return object : ListenerRegistration {
+
+            override fun remove() {
+
+                terrariumListener.remove()
+
+                synchronized(lock) {
+                    childListeners.values.forEach { it.remove() }
+
+                    childListeners.clear()
+                    alertsByTerrarium.clear()
+                    terrariumNames.clear()
+                }
+            }
+        }
     }
 
     // --------------------------------------------------
@@ -568,7 +669,9 @@ class SensorRepository(
     // --------------------------------------------------
 
     private fun toSensorAlert(
-        document: DocumentSnapshot
+        document: DocumentSnapshot,
+        terrariumId: String,
+        terrariumName: String
     ): SensorAlert? {
         val type = document.getString("type") ?: return null
         val condition = document.getString("condition") ?: return null
@@ -588,7 +691,10 @@ class SensorRepository(
             recordedAt = (
                     document.getTimestamp("timestamp")
                         ?: document.getTimestamp("created_at")
-                    )?.toDate()
+                    )?.toDate(),
+            terrariumId = terrariumId,
+            terrariumName = terrariumName,
+            sensorName = document.getString("sensor_name") ?: "Unknown Sensor"
         )
     }
 
@@ -765,6 +871,165 @@ class SensorRepository(
             onError = onError
         )
     }
+
+
+// --------------------------------------------------
+// LISTEN TO THE USER'S ALERT PREFERENCE
+// Defaults to enabled for existing users.
+// --------------------------------------------------
+
+    fun listenToAlertPreference(
+        onUpdate: (Boolean) -> Unit,
+        onError: (Exception) -> Unit
+    ): ListenerRegistration {
+        val uid = currentUserId()
+
+        return firestore.collection("users")
+            .document(uid)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    onError(error)
+                    return@addSnapshotListener
+                }
+
+                // If the field has not been saved yet, alerts are enabled.
+                val enabled = snapshot?.getBoolean("alertsEnabled") ?: true
+                onUpdate(enabled)
+            }
+    }
+
+// --------------------------------------------------
+// ENABLE OR DISABLE ALERTS
+// Disabling alerts also deletes all existing alerts.
+// --------------------------------------------------
+
+    fun setAlertsEnabled(
+        enabled: Boolean,
+        onSuccess: () -> Unit = {},
+        onError: (Exception) -> Unit = {}
+    ) {
+        val uid = try {
+            currentUserId()
+        } catch (e: Exception) {
+            onError(e)
+            return
+        }
+
+        firestore.collection("users")
+            .document(uid)
+            .set(
+                mapOf("alertsEnabled" to enabled),
+                SetOptions.merge()
+            )
+            .addOnSuccessListener {
+                if (enabled) {
+                    onSuccess()
+                } else {
+                    deleteAllUserAlerts(
+                        uid = uid,
+                        onSuccess = onSuccess,
+                        onError = onError
+                    )
+                }
+            }
+            .addOnFailureListener { onError(it) }
+    }
+
+// --------------------------------------------------
+// DELETE ALL ALERTS FROM ALL OWNED TERRARIUMS
+// --------------------------------------------------
+
+    private fun deleteAllUserAlerts(
+        uid: String,
+        onSuccess: () -> Unit,
+        onError: (Exception) -> Unit
+    ) {
+        terrariumsCollection
+            .whereEqualTo("userId", uid)
+            .get()
+            .addOnSuccessListener { terrariums ->
+
+                val alertQueries = terrariums.documents.map { terrarium ->
+                    terrarium.reference
+                        .collection(ALERTS_COLLECTION)
+                        .get()
+                }
+
+                Tasks.whenAllSuccess<QuerySnapshot>(alertQueries)
+                    .addOnSuccessListener { snapshots ->
+
+                        val alertReferences = snapshots.flatMap { snapshot ->
+                            snapshot.documents.map { it.reference }
+                        }
+
+                        if (alertReferences.isEmpty()) {
+                            onSuccess()
+                            return@addOnSuccessListener
+                        }
+
+                        // Firestore batches support at most 500 operations.
+                        val batches = alertReferences.chunked(450).map { chunk ->
+                            firestore.batch().also { batch ->
+                                chunk.forEach { reference ->
+                                    batch.delete(reference)
+                                }
+                            }
+                        }
+
+                        val commitTasks = batches.map { it.commit() }
+
+                        Tasks.whenAll(commitTasks)
+                            .addOnSuccessListener {
+                                onSuccess()
+                            }
+                            .addOnFailureListener { onError(it) }
+                    }
+                    .addOnFailureListener { onError(it) }
+            }
+            .addOnFailureListener { onError(it) }
+    }
+
+// --------------------------------------------------
+// DELETE ONE ALERT
+// --------------------------------------------------
+
+    fun deleteAlert(
+        terrariumId: String,
+        alertId: String,
+        onSuccess: () -> Unit = {},
+        onError: (Exception) -> Unit = {}
+    ) {
+        if (terrariumId.isBlank() || alertId.isBlank()) {
+            onError(IllegalArgumentException("Invalid alert or terrarium ID."))
+            return
+        }
+
+        val uid = try {
+            currentUserId()
+        } catch (e: Exception) {
+            onError(e)
+            return
+        }
+
+        val terrariumReference = terrariumsCollection.document(terrariumId)
+        val alertReference = terrariumReference
+            .collection(ALERTS_COLLECTION)
+            .document(alertId)
+
+        terrariumReference.get()
+            .addOnSuccessListener { terrarium ->
+                if (!terrarium.exists() || terrarium.getString("userId") != uid) {
+                    onError(IllegalStateException("You do not own this terrarium."))
+                    return@addOnSuccessListener
+                }
+
+                alertReference.delete()
+                    .addOnSuccessListener { onSuccess() }
+                    .addOnFailureListener { onError(it) }
+            }
+            .addOnFailureListener { onError(it) }
+    }
+
 
     // --------------------------------------------------
     // HELPER FUNCTIONS

@@ -17,13 +17,15 @@ import com.example.frontend.data.UserRepository
 import com.google.firebase.auth.EmailAuthProvider
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.UserProfileChangeRequest
+import com.example.frontend.data.SensorRepository
 
 private val SettingsGreen = Color(0xFF2E5939)
 private val SettingsCardColor = Color(0xFFF5F7F4)
 
 @Composable
 fun SettingsScreen(
-    onLogoutClick: () -> Unit = {}
+    onLogoutClick: () -> Unit = {},
+    onTerrariumClick: (String) -> Unit = {}
 ) {
     val auth = remember { FirebaseAuth.getInstance() }
     val userRepository = remember { UserRepository() }
@@ -60,6 +62,9 @@ fun SettingsScreen(
     // Alert preferences
     var alertsEnabled by remember { mutableStateOf(true) }
     var pushNotifications by remember { mutableStateOf(true) }
+    var alertPreferenceError by remember { mutableStateOf<String?>(null) }
+
+    val sensorRepository = remember { SensorRepository() }
 
     // Listen for Firestore profile changes.
     DisposableEffect(userId) {
@@ -85,10 +90,31 @@ fun SettingsScreen(
         }
     }
 
+    DisposableEffect(userId) {
+        if (userId.isNotBlank()) {
+            val registration = sensorRepository.listenToAlertPreference(
+                onUpdate = { enabled ->
+                    alertsEnabled = enabled
+                },
+                onError = { error ->
+                    alertPreferenceError = error.message
+                }
+            )
+
+            onDispose {
+                registration.remove()
+            }
+        } else {
+            onDispose { }
+        }
+    }
+
     Column(
         modifier = Modifier.fillMaxSize()
     ) {
-        TopBar()
+        TopBar(
+            onTerrariumClick = onTerrariumClick
+        )
 
         Column(
             modifier = Modifier
@@ -155,35 +181,36 @@ fun SettingsScreen(
                 }
             }
 
-            // ALERTS
-            SettingsSection(title = "Alerts") {
+// GENERAL
+            SettingsSection(title = "General") {
 
                 SettingsToggle(
                     title = "Enable Alerts",
                     description = "Enable or disable all terrarium alerts",
                     checked = alertsEnabled,
-                    onCheckedChange = {
-                        alertsEnabled = it
+                    onCheckedChange = { enabled ->
+                        alertPreferenceError = null
+
+                        sensorRepository.setAlertsEnabled(
+                            enabled = enabled,
+                            onSuccess = {
+                                alertsEnabled = enabled
+                            },
+                            onError = { error ->
+                                alertPreferenceError =
+                                    error.message ?: "Unable to update alert settings."
+                            }
+                        )
                     }
                 )
 
-                HorizontalDivider(color = Color.LightGray)
-
-                SettingsToggle(
-                    title = "Push Notifications",
-                    description = "Receive alerts through device notifications",
-                    checked = pushNotifications,
-                    enabled = alertsEnabled,
-                    onCheckedChange = {
-                        pushNotifications = it
-                    }
-                )
-
-                HorizontalDivider(color = Color.LightGray)
-            }
-
-            // GENERAL
-            SettingsSection(title = "General") {
+                if (!alertPreferenceError.isNullOrBlank()) {
+                    Text(
+                        text = alertPreferenceError!!,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
 
                 HorizontalDivider(color = Color.LightGray)
 

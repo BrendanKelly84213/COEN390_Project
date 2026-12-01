@@ -41,9 +41,7 @@ fun SensorScreen(
     sensorId: String,
     terrariumId: String,
     onBackClick: () -> Unit = {},
-    onSettingsClick: () -> Unit = {},
-    onLogoutClick: () -> Unit = {},
-    onProfileClick: () -> Unit = {},
+    onTerrariumClick: (String) -> Unit = {},
     onSaveSettings: (SensorSettings) -> Unit = {}
 ) {
 
@@ -195,7 +193,10 @@ fun SensorScreen(
         containerColor = sageGreen,
         topBar = {
             TopBar(
-                onBackClick = onBackClick
+                onBackClick = onBackClick,
+                onTerrariumClick = { terrariumId ->
+                    onTerrariumClick(terrariumId)
+                }
             )
         }
     ) { innerPadding ->
