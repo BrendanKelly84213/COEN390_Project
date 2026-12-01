@@ -1,4 +1,5 @@
 import asyncio
+import os
 import unittest
 from types import SimpleNamespace
 from unittest import mock
@@ -7,6 +8,8 @@ from app.alerts import AlertMonitor
 from app.control import (
     FakeGPIOBackend,
     OutletController,
+    PiGPIOBackend,
+    build_gpio_backend,
     evaluate_outlet_state,
     validate_outlet_gpios,
 )
@@ -120,6 +123,22 @@ class GPIOValidationTests(unittest.TestCase):
         self.assertEqual([o.outlet_id for o in valid], ["humidifier_2"])
         self.assertIn("conflict", errors[("t1", "heater_1")])
         self.assertIn("conflict", errors[("t2", "heater_2")])
+
+    def test_pi_gpio_backend_defaults_to_active_low(self) -> None:
+        with mock.patch.dict(os.environ, {"GPIO_MODE": "real"}, clear=True):
+            backend = build_gpio_backend()
+        self.assertIsInstance(backend, PiGPIOBackend)
+        assert isinstance(backend, PiGPIOBackend)
+        self.assertFalse(backend._active_high)
+
+        with mock.patch.dict(
+            os.environ,
+            {"GPIO_MODE": "real", "GPIO_ACTIVE_HIGH": "true"},
+            clear=True,
+        ):
+            active_high_backend = build_gpio_backend()
+        assert isinstance(active_high_backend, PiGPIOBackend)
+        self.assertTrue(active_high_backend._active_high)
 
 
 class HysteresisControlTests(unittest.TestCase):

@@ -203,8 +203,8 @@ GPIO environment variables:
 - `GPIO_MODE` - `fake` (in-memory mock for laptop testing) or `real` (Raspberry
   Pi `gpiozero` / `RPi.GPIO`). Defaults to `fake` when `SENSOR_MODE` is `fake`
   or `fake_alert`, otherwise `real`.
-- `GPIO_ACTIVE_HIGH` - `true` by default; set `false` for active-low relay
-  boards.
+- `GPIO_ACTIVE_HIGH` - `false` by default (active-low relays: GPIO LOW = ON,
+  GPIO HIGH = OFF); set `true` for active-high relay boards.
 - `GPIO_ALLOWED_PINS` - optional comma-separated allowlist of BCM pins (default
   `4–27`).
 
