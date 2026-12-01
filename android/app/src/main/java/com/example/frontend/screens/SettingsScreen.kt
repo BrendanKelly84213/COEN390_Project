@@ -10,8 +10,13 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.frontend.components.TopBar
+import com.example.frontend.data.UserRepository
+import com.google.firebase.auth.EmailAuthProvider
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.UserProfileChangeRequest
 
 private val SettingsGreen = Color(0xFF2E5939)
 private val SettingsCardColor = Color(0xFFF5F7F4)
@@ -20,20 +25,71 @@ private val SettingsCardColor = Color(0xFFF5F7F4)
 fun SettingsScreen(
     onLogoutClick: () -> Unit = {}
 ) {
-    // Account
+    val auth = remember { FirebaseAuth.getInstance() }
+    val userRepository = remember { UserRepository() }
+
+    val firebaseUser = auth.currentUser
+    val userId = firebaseUser?.uid ?: ""
+
+    var showProfileDialog by remember { mutableStateOf(false) }
     var showPasswordDialog by remember { mutableStateOf(false) }
+
+    var email by remember {
+        mutableStateOf(firebaseUser?.email ?: "")
+    }
+
+    var displayName by remember {
+        mutableStateOf(firebaseUser?.displayName ?: "")
+    }
+
+    var editedDisplayName by remember { mutableStateOf("") }
+
+    var profileLoading by remember { mutableStateOf(false) }
+    var profileError by remember { mutableStateOf<String?>(null) }
+    var profileSuccess by remember { mutableStateOf<String?>(null) }
+
+    // Password change state
+    var currentPassword by remember { mutableStateOf("") }
+    var newPassword by remember { mutableStateOf("") }
+    var confirmPassword by remember { mutableStateOf("") }
+
+    var passwordLoading by remember { mutableStateOf(false) }
+    var passwordError by remember { mutableStateOf<String?>(null) }
+    var passwordSuccess by remember { mutableStateOf<String?>(null) }
 
     // Alert preferences
     var alertsEnabled by remember { mutableStateOf(true) }
     var pushNotifications by remember { mutableStateOf(true) }
 
+    // Listen for Firestore profile changes.
+    DisposableEffect(userId) {
+        if (userId.isNotBlank()) {
+            val registration = userRepository.listenToUser(
+                uid = userId,
+                onUserChanged = { profile ->
+                    if (profile != null) {
+                        email = profile.email
+                        displayName = profile.displayName
+                    }
+                },
+                onError = { error ->
+                    profileError = error
+                }
+            )
+
+            onDispose {
+                registration.remove()
+            }
+        } else {
+            onDispose { }
+        }
+    }
+
     Column(
         modifier = Modifier.fillMaxSize()
     ) {
-        // Top bar
         TopBar()
 
-        // Scrollable settings content
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -42,7 +98,7 @@ fun SettingsScreen(
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
 
-            // Heading
+            // HEADING
             Column(
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
@@ -67,7 +123,10 @@ fun SettingsScreen(
                     description = "View and manage your account information",
                     buttonText = "Manage"
                 ) {
-                    // Profile management can be connected later.
+                    editedDisplayName = displayName
+                    profileError = null
+                    profileSuccess = null
+                    showProfileDialog = true
                 }
 
                 HorizontalDivider(color = Color.LightGray)
@@ -77,6 +136,11 @@ fun SettingsScreen(
                     description = "Update your account password",
                     buttonText = "Change"
                 ) {
+                    currentPassword = ""
+                    newPassword = ""
+                    confirmPassword = ""
+                    passwordError = null
+                    passwordSuccess = null
                     showPasswordDialog = true
                 }
 
@@ -98,7 +162,9 @@ fun SettingsScreen(
                     title = "Enable Alerts",
                     description = "Enable or disable all terrarium alerts",
                     checked = alertsEnabled,
-                    onCheckedChange = { alertsEnabled = it }
+                    onCheckedChange = {
+                        alertsEnabled = it
+                    }
                 )
 
                 HorizontalDivider(color = Color.LightGray)
@@ -108,7 +174,9 @@ fun SettingsScreen(
                     description = "Receive alerts through device notifications",
                     checked = pushNotifications,
                     enabled = alertsEnabled,
-                    onCheckedChange = { pushNotifications = it }
+                    onCheckedChange = {
+                        pushNotifications = it
+                    }
                 )
 
                 HorizontalDivider(color = Color.LightGray)
@@ -132,15 +200,146 @@ fun SettingsScreen(
         }
     }
 
-    // CHANGE PASSWORD DIALOG
-    if (showPasswordDialog) {
-        var currentPassword by remember { mutableStateOf("") }
-        var newPassword by remember { mutableStateOf("") }
-        var confirmPassword by remember { mutableStateOf("") }
-
+    // PROFILE INFORMATION DIALOG
+    if (showProfileDialog) {
         AlertDialog(
             onDismissRequest = {
-                showPasswordDialog = false
+                if (!profileLoading) {
+                    showProfileDialog = false
+                }
+            },
+            title = {
+                Text("Profile Information")
+            },
+            text = {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    OutlinedTextField(
+                        value = email,
+                        onValueChange = {},
+                        readOnly = true,
+                        enabled = false,
+                        label = { Text("Email Address") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+
+                    OutlinedTextField(
+                        value = editedDisplayName,
+                        onValueChange = {
+                            editedDisplayName = it
+                            profileError = null
+                            profileSuccess = null
+                        },
+                        label = { Text("Display Name") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        enabled = !profileLoading
+                    )
+
+                    if (!profileError.isNullOrBlank()) {
+                        Text(
+                            text = profileError!!,
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+
+                    if (!profileSuccess.isNullOrBlank()) {
+                        Text(
+                            text = profileSuccess!!,
+                            color = SettingsGreen,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = editedDisplayName.isNotBlank() &&
+                            editedDisplayName.trim() != displayName &&
+                            !profileLoading,
+                    onClick = {
+                        val newName = editedDisplayName.trim()
+
+                        if (userId.isBlank()) {
+                            profileError = "No signed-in user was found."
+                            return@TextButton
+                        }
+
+                        profileLoading = true
+                        profileError = null
+                        profileSuccess = null
+
+                        userRepository.updateUser(
+                            uid = userId,
+                            displayName = newName,
+                            onSuccess = {
+                                val updates =
+                                    UserProfileChangeRequest.Builder()
+                                        .setDisplayName(newName)
+                                        .build()
+
+                                auth.currentUser?.updateProfile(updates)
+                                    ?.addOnCompleteListener { task ->
+                                        profileLoading = false
+
+                                        if (task.isSuccessful) {
+                                            displayName = newName
+                                            profileSuccess =
+                                                "Display name updated successfully."
+                                        } else {
+                                            displayName = newName
+                                            profileError =
+                                                "Firestore was updated, but the Authentication profile could not be updated."
+                                        }
+                                    } ?: run {
+                                    profileLoading = false
+                                    displayName = newName
+                                    profileError =
+                                        "Firestore was updated, but the Authentication user was unavailable."
+                                }
+                            },
+                            onError = { error ->
+                                profileLoading = false
+                                profileError = error
+                            }
+                        )
+                    }
+                ) {
+                    if (profileLoading) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp
+                        )
+                    } else {
+                        Text("Save", color = SettingsGreen)
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !profileLoading,
+                    onClick = {
+                        showProfileDialog = false
+                        profileError = null
+                        profileSuccess = null
+                    }
+                ) {
+                    Text("Close")
+                }
+            }
+        )
+    }
+
+    // CHANGE PASSWORD DIALOG
+    if (showPasswordDialog) {
+        AlertDialog(
+            onDismissRequest = {
+                if (!passwordLoading) {
+                    showPasswordDialog = false
+                }
             },
             title = {
                 Text("Change Password")
@@ -149,45 +348,165 @@ fun SettingsScreen(
                 Column(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+
                     OutlinedTextField(
                         value = currentPassword,
-                        onValueChange = { currentPassword = it },
+                        onValueChange = {
+                            currentPassword = it
+                            passwordError = null
+                            passwordSuccess = null
+                        },
                         label = { Text("Current Password") },
                         modifier = Modifier.fillMaxWidth(),
-                        singleLine = true
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        enabled = !passwordLoading
                     )
 
                     OutlinedTextField(
                         value = newPassword,
-                        onValueChange = { newPassword = it },
+                        onValueChange = {
+                            newPassword = it
+                            passwordError = null
+                            passwordSuccess = null
+                        },
                         label = { Text("New Password") },
                         modifier = Modifier.fillMaxWidth(),
-                        singleLine = true
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        enabled = !passwordLoading
                     )
 
                     OutlinedTextField(
                         value = confirmPassword,
-                        onValueChange = { confirmPassword = it },
+                        onValueChange = {
+                            confirmPassword = it
+                            passwordError = null
+                            passwordSuccess = null
+                        },
                         label = { Text("Confirm New Password") },
                         modifier = Modifier.fillMaxWidth(),
-                        singleLine = true
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        enabled = !passwordLoading
                     )
+
+                    if (!passwordError.isNullOrBlank()) {
+                        Text(
+                            text = passwordError!!,
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+
+                    if (!passwordSuccess.isNullOrBlank()) {
+                        Text(
+                            text = passwordSuccess!!,
+                            color = SettingsGreen,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
                 }
             },
             confirmButton = {
                 TextButton(
+                    enabled = !passwordLoading,
                     onClick = {
-                        // Connect Firebase password updating here.
-                        showPasswordDialog = false
+
+                        // Validate input
+                        if (currentPassword.isBlank()) {
+                            passwordError = "Enter your current password."
+                            return@TextButton
+                        }
+
+                        if (newPassword.length < 6) {
+                            passwordError =
+                                "Your new password must contain at least 6 characters."
+                            return@TextButton
+                        }
+
+                        if (newPassword != confirmPassword) {
+                            passwordError = "The new passwords do not match."
+                            return@TextButton
+                        }
+
+                        if (currentPassword == newPassword) {
+                            passwordError =
+                                "Your new password must be different from your current password."
+                            return@TextButton
+                        }
+
+                        val user = auth.currentUser
+
+                        if (user == null || user.email.isNullOrBlank()) {
+                            passwordError =
+                                "No signed-in email/password account was found."
+                            return@TextButton
+                        }
+
+                        passwordLoading = true
+                        passwordError = null
+                        passwordSuccess = null
+
+                        // Reauthenticate the user with their current password.
+                        val credential = EmailAuthProvider.getCredential(
+                            user.email!!,
+                            currentPassword
+                        )
+
+                        user.reauthenticate(credential)
+                            .addOnCompleteListener { reauthenticationTask ->
+
+                                if (!reauthenticationTask.isSuccessful) {
+                                    passwordLoading = false
+                                    passwordError =
+                                        "Current password is incorrect or authentication failed."
+
+                                } else {
+
+                                    // Update Firebase Authentication password.
+                                    user.updatePassword(newPassword)
+                                        .addOnCompleteListener { updateTask ->
+
+                                            passwordLoading = false
+
+                                            if (updateTask.isSuccessful) {
+                                                passwordSuccess =
+                                                    "Your password was updated successfully."
+
+                                                currentPassword = ""
+                                                newPassword = ""
+                                                confirmPassword = ""
+                                            } else {
+                                                passwordError =
+                                                    updateTask.exception?.localizedMessage
+                                                        ?: "Unable to update your password."
+                                            }
+                                        }
+                                }
+                            }
                     }
                 ) {
-                    Text("Save", color = SettingsGreen)
+                    if (passwordLoading) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp
+                        )
+                    } else {
+                        Text("Save", color = SettingsGreen)
+                    }
                 }
             },
             dismissButton = {
                 TextButton(
+                    enabled = !passwordLoading,
                     onClick = {
                         showPasswordDialog = false
+                        currentPassword = ""
+                        newPassword = ""
+                        confirmPassword = ""
+                        passwordError = null
+                        passwordSuccess = null
                     }
                 ) {
                     Text("Cancel")
