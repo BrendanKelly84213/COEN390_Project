@@ -15,7 +15,7 @@ import androidx.compose.ui.unit.dp
 import com.example.frontend.ui.theme.FrontendTheme
 import com.example.frontend.ui.theme.sageGreen
 import kotlinx.coroutines.delay
-
+import androidx.activity.compose.BackHandler
 @Composable
 fun LoginScreen(
     onLoginClick: (String, String) -> Unit,
@@ -33,6 +33,10 @@ fun LoginScreen(
 
     val emailValid = email.trim().contains("@") &&
             email.trim().substringAfter("@").contains(".")
+    BackHandler {
+        // Do nothing: remain on the login screen.
+    }
+
 
     Column(
         modifier = Modifier

@@ -1,10 +1,10 @@
-
 package com.example.frontend.navigation
 
 import android.net.Uri
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Scaffold
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -12,6 +12,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+
 import com.example.frontend.components.BottomBar
 import com.example.frontend.data.AuthRepository
 import com.example.frontend.screens.DashboardScreen
@@ -22,20 +23,46 @@ import com.example.frontend.screens.SettingsScreen
 import com.example.frontend.screens.LoginScreen
 import com.example.frontend.screens.SignUpScreen
 
+import com.google.firebase.auth.FirebaseAuth
+
 @Composable
 fun AppNavigation() {
 
     val navController = rememberNavController()
     val authRepository = remember { AuthRepository() }
 
-    // Choose the starting screen based on the Firebase login session.
-    val startDestination = remember {
-        if (authRepository.isLoggedIn()) {
-            "dashboard"
-        } else {
-            "login"
+    val firebaseAuth = remember {
+        FirebaseAuth.getInstance()
+    }
+
+    // Listen for Firebase authentication changes.
+    DisposableEffect(firebaseAuth, navController) {
+
+        val authListener = FirebaseAuth.AuthStateListener { auth ->
+
+            val destination = if (auth.currentUser != null) {
+                "dashboard"
+            } else {
+                "login"
+            }
+
+            navController.navigate(destination) {
+                popUpTo(navController.graph.id) {
+                    inclusive = true
+                }
+                launchSingleTop = true
+            }
+        }
+
+        firebaseAuth.addAuthStateListener(authListener)
+
+        onDispose {
+            firebaseAuth.removeAuthStateListener(authListener)
         }
     }
+
+    // Wait for Firebase to determine authentication state.
+    val startDestination = "auth_loading"
 
     // Authentication form state.
     var isLoading by remember { mutableStateOf(false) }
@@ -45,8 +72,8 @@ fun AppNavigation() {
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
 
-    // Only show the bottom navigation after login.
-    val showBottomBar = currentRoute !in listOf("login", "signup")
+    val showBottomBar = currentRoute != null &&
+            currentRoute !in listOf("auth_loading", "login", "signup")
 
     val openTerrarium: (String) -> Unit = { terrariumId ->
         navController.navigate("terrarium/${Uri.encode(terrariumId)}") {
@@ -91,10 +118,18 @@ fun AppNavigation() {
             modifier = Modifier.padding(innerPadding)
         ) {
 
-            // -------------------------------------------------
-            // LOGIN
-            // -------------------------------------------------
+            // AUTHENTICATION LOADING
+            composable("auth_loading") {
 
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator()
+                }
+            }
+
+            // LOGIN
             composable("login") {
 
                 LoginScreen(
@@ -105,15 +140,12 @@ fun AppNavigation() {
                         loginError = null
                     },
 
-                    // Navigate to the Sign Up screen.
                     onSignUpClick = {
                         loginError = null
                         signUpError = null
-
                         navController.navigate("signup")
                     },
 
-                    // Authenticate existing user.
                     onLoginClick = { email, password ->
 
                         isLoading = true
@@ -124,14 +156,8 @@ fun AppNavigation() {
                             password = password,
 
                             onSuccess = {
+                                // AuthStateListener handles navigation.
                                 isLoading = false
-
-                                navController.navigate("dashboard") {
-                                    popUpTo("login") {
-                                        inclusive = true
-                                    }
-                                    launchSingleTop = true
-                                }
                             },
 
                             onError = { error ->
@@ -143,10 +169,7 @@ fun AppNavigation() {
                 )
             }
 
-            // -------------------------------------------------
             // SIGN UP
-            // -------------------------------------------------
-
             composable("signup") {
 
                 SignUpScreen(
@@ -157,15 +180,12 @@ fun AppNavigation() {
                         signUpError = null
                     },
 
-                    // Return to Login.
                     onLoginClick = {
                         signUpError = null
                         loginError = null
-
                         navController.popBackStack()
                     },
 
-                    // Create account and Firestore user document.
                     onSignUpClick = { email, password, displayName ->
 
                         isLoading = true
@@ -177,14 +197,8 @@ fun AppNavigation() {
                             displayName = displayName,
 
                             onSuccess = {
+                                // AuthStateListener handles navigation.
                                 isLoading = false
-
-                                navController.navigate("dashboard") {
-                                    popUpTo("login") {
-                                        inclusive = true
-                                    }
-                                    launchSingleTop = true
-                                }
                             },
 
                             onError = { error ->
@@ -196,15 +210,11 @@ fun AppNavigation() {
                 )
             }
 
-            // -------------------------------------------------
             // DASHBOARD
-            // -------------------------------------------------
-
             composable("dashboard") {
 
                 DashboardScreen(
                     onTerrariumClick = { terrariumId ->
-
                         navController.navigate(
                             "terrarium/${Uri.encode(terrariumId)}"
                         )
@@ -218,10 +228,7 @@ fun AppNavigation() {
                 )
             }
 
-            // -------------------------------------------------
             // TERRARIUM
-            // -------------------------------------------------
-
             composable(
                 route = "terrarium/{terrariumId}",
                 arguments = listOf(
@@ -242,7 +249,6 @@ fun AppNavigation() {
                     },
 
                     onSensorClick = { sensorId, selectedTerrariumId ->
-
                         navController.navigate(
                             "sensor/${Uri.encode(selectedTerrariumId)}/${Uri.encode(sensorId)}"
                         )
@@ -255,14 +261,10 @@ fun AppNavigation() {
                     },
 
                     onTerrariumClick = openTerrarium
-
                 )
             }
 
-            // -------------------------------------------------
             // SENSOR
-            // -------------------------------------------------
-
             composable(
                 route = "sensor/{terrariumId}/{sensorId}",
                 arguments = listOf(
@@ -288,46 +290,33 @@ fun AppNavigation() {
                     onBackClick = {
                         navController.popBackStack()
                     },
+
                     onTerrariumClick = openTerrarium
                 )
             }
 
-            // -------------------------------------------------
             // SETUP
-            // -------------------------------------------------
-
             composable("setup") {
 
                 SetupScreen(
                     onSensorClick = { sensorId, terrariumId ->
-
                         navController.navigate(
                             "sensor/${Uri.encode(terrariumId)}/${Uri.encode(sensorId)}"
                         )
                     },
+
                     onTerrariumClick = openTerrarium
                 )
             }
 
-            // -------------------------------------------------
             // SETTINGS
-            // -------------------------------------------------
             composable("settings") {
 
                 SettingsScreen(
                     onLogoutClick = {
-                        // End the Firebase session.
                         authRepository.signOut()
-
-                        // Clear previous navigation history.
-                        navController.navigate("login") {
-                            popUpTo(navController.graph.id) {
-                                inclusive = true
-                            }
-                            launchSingleTop = true
-                        }
-                    },
-                    onTerrariumClick = openTerrarium
+                        // AuthStateListener redirects to login.
+                    }
                 )
             }
         }
