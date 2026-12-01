@@ -1,4 +1,3 @@
-
 package com.example.frontend.screens
 
 import androidx.compose.foundation.layout.*
@@ -10,130 +9,389 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.Alignment
+import kotlinx.coroutines.delay
+
+import com.example.frontend.components.TopBar
+import com.example.frontend.data.UserRepository
+import com.google.firebase.auth.EmailAuthProvider
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.UserProfileChangeRequest
+import com.example.frontend.data.SensorRepository
 
 private val SettingsGreen = Color(0xFF2E5939)
 private val SettingsCardColor = Color(0xFFF5F7F4)
 
 @Composable
 fun SettingsScreen(
-    onLogoutClick: () -> Unit = {}
+    onLogoutClick: () -> Unit = {},
+    onTerrariumClick: (String) -> Unit = {}
 ) {
-    // Account
+    val auth = remember { FirebaseAuth.getInstance() }
+    val userRepository = remember { UserRepository() }
+
+    val firebaseUser = auth.currentUser
+    val userId = firebaseUser?.uid ?: ""
+
+    var showProfileDialog by remember { mutableStateOf(false) }
     var showPasswordDialog by remember { mutableStateOf(false) }
+
+    var email by remember {
+        mutableStateOf(firebaseUser?.email ?: "")
+    }
+
+    var displayName by remember {
+        mutableStateOf(firebaseUser?.displayName ?: "")
+    }
+
+    var editedDisplayName by remember { mutableStateOf("") }
+
+    var profileLoading by remember { mutableStateOf(false) }
+    var profileError by remember { mutableStateOf<String?>(null) }
+    var profileSuccess by remember { mutableStateOf<String?>(null) }
+
+    // Password change state
+    var currentPassword by remember { mutableStateOf("") }
+    var newPassword by remember { mutableStateOf("") }
+    var confirmPassword by remember { mutableStateOf("") }
+
+    var passwordLoading by remember { mutableStateOf(false) }
+    var passwordError by remember { mutableStateOf<String?>(null) }
+    var passwordSuccess by remember { mutableStateOf<String?>(null) }
+
+    // Character limit warnings
+    var displayNameLimitWarning by remember { mutableStateOf(false) }
+    var currentPasswordLimitWarning by remember { mutableStateOf(false) }
+    var newPasswordLimitWarning by remember { mutableStateOf(false) }
+    var confirmPasswordLimitWarning by remember { mutableStateOf(false) }
 
     // Alert preferences
     var alertsEnabled by remember { mutableStateOf(true) }
     var pushNotifications by remember { mutableStateOf(true) }
+    var alertPreferenceError by remember { mutableStateOf<String?>(null) }
+
+    val sensorRepository = remember { SensorRepository() }
+
+    // Listen for Firestore profile changes.
+    DisposableEffect(userId) {
+        if (userId.isNotBlank()) {
+            val registration = userRepository.listenToUser(
+                uid = userId,
+                onUserChanged = { profile ->
+                    if (profile != null) {
+                        email = profile.email
+                        displayName = profile.displayName
+                    }
+                },
+                onError = { error ->
+                    profileError = error
+                }
+            )
+
+            onDispose {
+                registration.remove()
+            }
+        } else {
+            onDispose { }
+        }
+    }
+
+    DisposableEffect(userId) {
+        if (userId.isNotBlank()) {
+            val registration = sensorRepository.listenToAlertPreference(
+                onUpdate = { enabled ->
+                    alertsEnabled = enabled
+                },
+                onError = { error ->
+                    alertPreferenceError = error.message
+                }
+            )
+
+            onDispose {
+                registration.remove()
+            }
+        } else {
+            onDispose { }
+        }
+    }
 
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp)
+        modifier = Modifier.fillMaxSize()
     ) {
+        TopBar(
+            onTerrariumClick = onTerrariumClick
+        )
 
-        // Heading
         Column(
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
-            Text(
-                text = "Settings",
-                style = MaterialTheme.typography.headlineMedium,
-                fontWeight = FontWeight.Bold
-            )
 
-            Text(
-                text = "Manage your account and application preferences.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = Color.Gray
-            )
-        }
-
-        // ACCOUNT
-        SettingsSection(title = "Account") {
-
-            SettingsAction(
-                title = "Profile Information",
-                description = "View and manage your account information",
-                buttonText = "Manage"
+            // HEADING
+            Column(
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                // Profile management can be connected later.
+                Text(
+                    text = "Settings",
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Bold
+                )
+
+                Text(
+                    text = "Manage your account and application preferences.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color.Gray
+                )
             }
 
-            HorizontalDivider(color = Color.LightGray)
+            // ACCOUNT
+            SettingsSection(title = "Account") {
 
-            SettingsAction(
-                title = "Change Password",
-                description = "Update your account password",
-                buttonText = "Change"
-            ) {
-                showPasswordDialog = true
+                SettingsAction(
+                    title = "Profile Information",
+                    description = "View and manage your account information",
+                    buttonText = "Manage"
+                ) {
+                    editedDisplayName = displayName
+                    profileError = null
+                    profileSuccess = null
+                    showProfileDialog = true
+                }
+
+                HorizontalDivider(color = Color.LightGray)
+
+                SettingsAction(
+                    title = "Change Password",
+                    description = "Update your account password",
+                    buttonText = "Change"
+                ) {
+                    currentPassword = ""
+                    newPassword = ""
+                    confirmPassword = ""
+                    passwordError = null
+                    passwordSuccess = null
+                    showPasswordDialog = true
+                }
+
+                HorizontalDivider(color = Color.LightGray)
+
+                SettingsAction(
+                    title = "Sign Out",
+                    description = "Sign out of your account",
+                    buttonText = "Sign Out"
+                ) {
+                    onLogoutClick()
+                }
             }
 
-            HorizontalDivider(color = Color.LightGray)
+            // GENERAL
+            SettingsSection(title = "General") {
 
-            SettingsAction(
-                title = "Sign Out",
-                description = "Sign out of your account",
-                buttonText = "Sign Out"
-            ) {
-                onLogoutClick()
+                SettingsToggle(
+                    title = "Enable Alerts",
+                    description = "Enable or disable all terrarium alerts",
+                    checked = alertsEnabled,
+                    onCheckedChange = { enabled ->
+                        alertPreferenceError = null
+
+                        sensorRepository.setAlertsEnabled(
+                            enabled = enabled,
+                            onSuccess = {
+                                alertsEnabled = enabled
+                            },
+                            onError = { error ->
+                                alertPreferenceError =
+                                    error.message ?: "Unable to update alert settings."
+                            }
+                        )
+                    }
+                )
+
+                if (!alertPreferenceError.isNullOrBlank()) {
+                    Text(
+                        text = alertPreferenceError!!,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+
+                HorizontalDivider(color = Color.LightGray)
+
+                SettingsAction(
+                    title = "Application Information",
+                    description = "View application version and information",
+                    buttonText = "View"
+                ) {
+                    // Application information can be added later.
+                }
             }
+
+            Spacer(modifier = Modifier.height(8.dp))
         }
+    }
 
-        // ALERTS
-        SettingsSection(title = "Alerts") {
+    // PROFILE INFORMATION DIALOG
+    if (showProfileDialog) {
+        AlertDialog(
+            onDismissRequest = {
+                if (!profileLoading) {
+                    showProfileDialog = false
+                }
+            },
+            title = {
+                Text("Profile Information")
+            },
+            text = {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    OutlinedTextField(
+                        value = email,
+                        onValueChange = {},
+                        readOnly = true,
+                        enabled = false,
+                        label = { Text("Email Address") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
 
-            SettingsToggle(
-                title = "Enable Alerts",
-                description = "Enable or disable all terrarium alerts",
-                checked = alertsEnabled,
-                onCheckedChange = { alertsEnabled = it }
-            )
+                    OutlinedTextField(
+                        value = editedDisplayName,
+                        onValueChange = { newText ->
+                            if (newText.length <= 99) {
+                                editedDisplayName = newText
+                                profileError = null
+                                profileSuccess = null
+                            } else {
+                                displayNameLimitWarning = true
+                            }
+                        },
+                        label = { Text("Display Name") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        enabled = !profileLoading
+                    )
 
-            HorizontalDivider(color = Color.LightGray)
+                    if (displayNameLimitWarning) {
+                        Text(
+                            text = "Maximum of 99 characters.",
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall
+                        )
 
-            SettingsToggle(
-                title = "Push Notifications",
-                description = "Receive alerts through device notifications",
-                checked = pushNotifications,
-                enabled = alertsEnabled,
-                onCheckedChange = { pushNotifications = it }
-            )
+                        LaunchedEffect(displayNameLimitWarning) {
+                            delay(2000)
+                            displayNameLimitWarning = false
+                        }
+                    }
 
-            HorizontalDivider(color = Color.LightGray)
+                    if (!profileError.isNullOrBlank()) {
+                        Text(
+                            text = profileError!!,
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
 
-        }
+                    if (!profileSuccess.isNullOrBlank()) {
+                        Text(
+                            text = profileSuccess!!,
+                            color = SettingsGreen,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = editedDisplayName.isNotBlank() &&
+                            editedDisplayName.trim() != displayName &&
+                            !profileLoading,
+                    onClick = {
+                        val newName = editedDisplayName.trim()
 
+                        if (userId.isBlank()) {
+                            profileError = "No signed-in user was found."
+                            return@TextButton
+                        }
 
-        // GENERAL
-        SettingsSection(title = "General") {
+                        profileLoading = true
+                        profileError = null
+                        profileSuccess = null
 
-            HorizontalDivider(color = Color.LightGray)
+                        userRepository.updateUser(
+                            uid = userId,
+                            displayName = newName,
+                            onSuccess = {
+                                val updates =
+                                    UserProfileChangeRequest.Builder()
+                                        .setDisplayName(newName)
+                                        .build()
 
-            SettingsAction(
-                title = "Application Information",
-                description = "View application version and information",
-                buttonText = "View"
-            ) {
-                // Application information can be added later.
+                                auth.currentUser?.updateProfile(updates)
+                                    ?.addOnCompleteListener { task ->
+                                        profileLoading = false
+
+                                        if (task.isSuccessful) {
+                                            displayName = newName
+                                            profileSuccess =
+                                                "Display name updated successfully."
+                                        } else {
+                                            displayName = newName
+                                            profileError =
+                                                "Firestore was updated, but the Authentication profile could not be updated."
+                                        }
+                                    } ?: run {
+                                    profileLoading = false
+                                    displayName = newName
+                                    profileError =
+                                        "Firestore was updated, but the Authentication user was unavailable."
+                                }
+                            },
+                            onError = { error ->
+                                profileLoading = false
+                                profileError = error
+                            }
+                        )
+                    }
+                ) {
+                    if (profileLoading) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp
+                        )
+                    } else {
+                        Text("Save", color = SettingsGreen)
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !profileLoading,
+                    onClick = {
+                        showProfileDialog = false
+                        profileError = null
+                        profileSuccess = null
+                    }
+                ) {
+                    Text("Close")
+                }
             }
-        }
-
-        Spacer(modifier = Modifier.height(8.dp))
+        )
     }
 
     // CHANGE PASSWORD DIALOG
     if (showPasswordDialog) {
-        var currentPassword by remember { mutableStateOf("") }
-        var newPassword by remember { mutableStateOf("") }
-        var confirmPassword by remember { mutableStateOf("") }
-
         AlertDialog(
             onDismissRequest = {
-                showPasswordDialog = false
+                if (!passwordLoading) {
+                    showPasswordDialog = false
+                }
             },
             title = {
                 Text("Change Password")
@@ -142,45 +400,216 @@ fun SettingsScreen(
                 Column(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+
                     OutlinedTextField(
                         value = currentPassword,
-                        onValueChange = { currentPassword = it },
+                        onValueChange = { newText ->
+                            if (newText.length <= 99) {
+                                currentPassword = newText
+                                passwordError = null
+                                passwordSuccess = null
+                            } else {
+                                currentPasswordLimitWarning = true
+                            }
+                        },
                         label = { Text("Current Password") },
                         modifier = Modifier.fillMaxWidth(),
-                        singleLine = true
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        enabled = !passwordLoading
                     )
+
+                    if (currentPasswordLimitWarning) {
+                        Text(
+                            text = "Maximum of 99 characters.",
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+
+                        LaunchedEffect(currentPasswordLimitWarning) {
+                            delay(2000)
+                            currentPasswordLimitWarning = false
+                        }
+                    }
 
                     OutlinedTextField(
                         value = newPassword,
-                        onValueChange = { newPassword = it },
+                        onValueChange = { newText ->
+                            if (newText.length <= 99) {
+                                newPassword = newText
+                                passwordError = null
+                                passwordSuccess = null
+                            } else {
+                                newPasswordLimitWarning = true
+                            }
+                        },
                         label = { Text("New Password") },
                         modifier = Modifier.fillMaxWidth(),
-                        singleLine = true
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        enabled = !passwordLoading
                     )
+
+                    if (newPasswordLimitWarning) {
+                        Text(
+                            text = "Maximum of 99 characters.",
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+
+                        LaunchedEffect(newPasswordLimitWarning) {
+                            delay(2000)
+                            newPasswordLimitWarning = false
+                        }
+                    }
 
                     OutlinedTextField(
                         value = confirmPassword,
-                        onValueChange = { confirmPassword = it },
+                        onValueChange = { newText ->
+                            if (newText.length <= 99) {
+                                confirmPassword = newText
+                                passwordError = null
+                                passwordSuccess = null
+                            } else {
+                                confirmPasswordLimitWarning = true
+                            }
+                        },
                         label = { Text("Confirm New Password") },
                         modifier = Modifier.fillMaxWidth(),
-                        singleLine = true
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        enabled = !passwordLoading
                     )
+
+                    if (confirmPasswordLimitWarning) {
+                        Text(
+                            text = "Maximum of 99 characters.",
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+
+                        LaunchedEffect(confirmPasswordLimitWarning) {
+                            delay(2000)
+                            confirmPasswordLimitWarning = false
+                        }
+                    }
+
+                    if (!passwordError.isNullOrBlank()) {
+                        Text(
+                            text = passwordError!!,
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+
+                    if (!passwordSuccess.isNullOrBlank()) {
+                        Text(
+                            text = passwordSuccess!!,
+                            color = SettingsGreen,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
                 }
             },
             confirmButton = {
                 TextButton(
+                    enabled = !passwordLoading,
                     onClick = {
-                        // Connect Firebase password updating here.
-                        showPasswordDialog = false
+
+                        // Validate input
+                        if (currentPassword.isBlank()) {
+                            passwordError = "Enter your current password."
+                            return@TextButton
+                        }
+
+                        if (newPassword.length < 6) {
+                            passwordError =
+                                "Your new password must contain at least 6 characters."
+                            return@TextButton
+                        }
+
+                        if (newPassword != confirmPassword) {
+                            passwordError = "The new passwords do not match."
+                            return@TextButton
+                        }
+
+                        if (currentPassword == newPassword) {
+                            passwordError =
+                                "Your new password must be different from your current password."
+                            return@TextButton
+                        }
+
+                        val user = auth.currentUser
+
+                        if (user == null || user.email.isNullOrBlank()) {
+                            passwordError =
+                                "No signed-in email/password account was found."
+                            return@TextButton
+                        }
+
+                        passwordLoading = true
+                        passwordError = null
+                        passwordSuccess = null
+
+                        // Reauthenticate the user with their current password.
+                        val credential = EmailAuthProvider.getCredential(
+                            user.email!!,
+                            currentPassword
+                        )
+
+                        user.reauthenticate(credential)
+                            .addOnCompleteListener { reauthenticationTask ->
+
+                                if (!reauthenticationTask.isSuccessful) {
+                                    passwordLoading = false
+                                    passwordError =
+                                        "Current password is incorrect or authentication failed."
+
+                                } else {
+
+                                    // Update Firebase Authentication password.
+                                    user.updatePassword(newPassword)
+                                        .addOnCompleteListener { updateTask ->
+
+                                            passwordLoading = false
+
+                                            if (updateTask.isSuccessful) {
+                                                passwordSuccess =
+                                                    "Your password was updated successfully."
+
+                                                currentPassword = ""
+                                                newPassword = ""
+                                                confirmPassword = ""
+                                            } else {
+                                                passwordError =
+                                                    updateTask.exception?.localizedMessage
+                                                        ?: "Unable to update your password."
+                                            }
+                                        }
+                                }
+                            }
                     }
                 ) {
-                    Text("Save", color = SettingsGreen)
+                    if (passwordLoading) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp
+                        )
+                    } else {
+                        Text("Save", color = SettingsGreen)
+                    }
                 }
             },
             dismissButton = {
                 TextButton(
+                    enabled = !passwordLoading,
                     onClick = {
                         showPasswordDialog = false
+                        currentPassword = ""
+                        newPassword = ""
+                        confirmPassword = ""
+                        passwordError = null
+                        passwordSuccess = null
                     }
                 ) {
                     Text("Cancel")
@@ -232,7 +661,7 @@ private fun SettingsToggle(
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+        verticalAlignment = Alignment.CenterVertically
     ) {
         Column(
             modifier = Modifier
@@ -275,7 +704,7 @@ private fun SettingsAction(
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+        verticalAlignment = Alignment.CenterVertically
     ) {
         Column(
             modifier = Modifier

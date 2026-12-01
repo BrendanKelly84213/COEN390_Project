@@ -32,10 +32,8 @@ log = logging.getLogger("alerts")
 
 _DISABLED_VALUES = {"0", "false", "no", "off"}
 
-# A condition is identified by terrarium, sensor, metric, direction, and
-# threshold. Including the threshold means changing a threshold re-arms the
-# alert, and including terrarium_id keeps identically named sensors across two
-# terrariums independent.
+# A condition is identified by the sensor, metric, direction, and threshold.
+# Including the threshold means changing a threshold re-arms the alert.
 AlertKey = tuple[str, str, str, str, float]
 
 
@@ -99,14 +97,10 @@ class AlertThresholds:
         if not isinstance(data, Mapping):
             return cls()
         return cls(
-            min_temperature=_first_number(
-                data, "min_temperature", "temperature_min_c"
-            ),
-            max_temperature=_first_number(
-                data, "max_temperature", "temperature_max_c"
-            ),
-            min_humidity=_first_number(data, "min_humidity", "humidity_min_pct"),
-            max_humidity=_first_number(data, "max_humidity", "humidity_max_pct"),
+            temperature_min_c=_number(data.get("min_temperature")),
+            temperature_max_c=_number(data.get("max_temperature")),
+            humidity_min_pct=_number(data.get("min_humidity")),
+            humidity_max_pct=_number(data.get("max_humidity")),
             enabled=_boolean(data.get("enabled"), True),
         )
 
@@ -137,7 +131,7 @@ class Alert:
         )
 
     def to_document(self) -> dict[str, Any]:
-        doc: dict[str, Any] = {
+        return {
             "terrarium_id": self.terrarium_id,
             "sensor_id": self.sensor_id,
             "type": self.alert_type,
@@ -274,10 +268,7 @@ def evaluate_sensor_reading(
 
 def evaluate_readings(
     readings: Iterable[Mapping[str, Any]],
-    thresholds: AlertThresholds
-    | Mapping[tuple[str, str], AlertThresholds]
-    | Mapping[str, AlertThresholds]
-    | None,
+    thresholds_by_sensor: Mapping[tuple[str, str], AlertThresholds],
     timestamp: datetime,
 ) -> list[Alert]:
     """Return every threshold violation in one batch of sensor readings."""
@@ -285,10 +276,47 @@ def evaluate_readings(
     alerts: list[Alert] = []
 
     for sensor in readings:
-        sensor_thresholds = _resolve_thresholds(sensor, thresholds)
-        alerts.extend(
-            evaluate_sensor_reading(sensor, sensor_thresholds, observed_at)
+        terrarium_id = str(sensor.get("terrarium_id") or "unknown")
+        sensor_id = str(sensor.get("id") or "unknown")
+
+        sensor_thresholds = thresholds_by_sensor.get(
+            (terrarium_id, sensor_id)
         )
+
+        if sensor_thresholds is None or not sensor_thresholds.enabled:
+            continue
+        for alert_type, field, threshold, condition, unit in _rules(sensor_thresholds):
+            value = _number(sensor.get(field))
+            if value is None:
+                continue
+
+            if condition == "below":
+                violated = value < threshold
+                comparator = "below the configured minimum"
+            else:
+                violated = value > threshold
+                comparator = "above the configured maximum"
+
+            if not violated:
+                continue
+
+            label = "Temperature" if alert_type == "temperature" else "Humidity"
+            alerts.append(
+                Alert(
+                    terrarium_id=terrarium_id,
+                    sensor_id=sensor_id,
+                    alert_type=alert_type,
+                    condition=condition,
+                    value=value,
+                    threshold=threshold,
+                    unit=unit,
+                    message=(
+                        f"{label} {value:.2f} {unit} is {comparator} "
+                        f"of {threshold:.2f} {unit}"
+                    ),
+                    timestamp=observed_at,
+                )
+            )
 
     return alerts
 
@@ -319,10 +347,7 @@ class AlertMonitor:
     def evaluate(
         self,
         readings: Iterable[Mapping[str, Any]],
-        thresholds: AlertThresholds
-        | Mapping[tuple[str, str], AlertThresholds]
-        | Mapping[str, AlertThresholds]
-        | None,
+        thresholds_by_sensor: Mapping[tuple[str, str], AlertThresholds],
         timestamp: datetime,
     ) -> tuple[list[Alert], set[AlertKey]]:
         """Return alerts to publish now, plus all currently active conditions."""
@@ -330,7 +355,9 @@ class AlertMonitor:
         active: set[AlertKey] = set()
         alerts: list[Alert] = []
 
-        for alert in evaluate_readings(readings, thresholds, observed_at):
+        for alert in evaluate_readings(
+            readings, thresholds_by_sensor, observed_at
+        ):
             key = alert.key
             active.add(key)
 

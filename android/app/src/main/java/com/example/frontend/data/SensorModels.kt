@@ -33,4 +33,7 @@ data class SensorAlert(
     val unit: String,
     val message: String,
     val recordedAt: Date?,
+    val terrariumId: String = "",
+    val terrariumName: String = "",
+    val sensorName: String = ""
 )
