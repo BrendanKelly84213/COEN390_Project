@@ -68,6 +68,8 @@ fun DashboardScreen(
         SensorRepository()
     }
 
+
+
     // ---------------------------------------------------------
     // FIRESTORE LISTENERS
     // ---------------------------------------------------------
@@ -216,6 +218,10 @@ fun DashboardScreen(
                     it.terrariumId == terrarium.id
                 }
 
+                var showSensorWarning by remember(terrarium.id) {
+                    mutableStateOf(false)
+                }
+
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -228,7 +234,11 @@ fun DashboardScreen(
                             onTerrariumClick(terrarium.id)
                         },
                         onDeleteClick = {
-                            showDeleteConfirmation = true
+                            if (terrariumSensors.isNotEmpty()) {
+                                showSensorWarning = true
+                            } else {
+                                showDeleteConfirmation = true
+                            }
                         },
                         onRenameSensor = { sensorId, newName ->
                             sensorRepository.renameSensor(
@@ -254,6 +264,34 @@ fun DashboardScreen(
                 }
 
                 // DELETE CONFIRMATION DIALOG
+
+                // SENSOR WARNING DIALOG
+
+                if (showSensorWarning) {
+                    AlertDialog(
+                        onDismissRequest = {
+                            showSensorWarning = false
+                        },
+                        title = {
+                            Text("Sensors Still Connected")
+                        },
+                        text = {
+                            Text(
+                                "This terrarium still has sensors registered to it. " +
+                                        "Please deregister and remove all sensors before deleting the terrarium."
+                            )
+                        },
+                        confirmButton = {
+                            TextButton(
+                                onClick = {
+                                    showSensorWarning = false
+                                }
+                            ) {
+                                Text("OK")
+                            }
+                        }
+                    )
+                }
 
                 if (showDeleteConfirmation) {
                     AlertDialog(
