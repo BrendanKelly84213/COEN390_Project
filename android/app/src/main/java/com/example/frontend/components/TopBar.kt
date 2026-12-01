@@ -13,8 +13,10 @@ import androidx.compose.ui.unit.dp
 
 @Composable
 fun TopBar(
-    onBackClick: (() -> Unit)? = null
-) {
+    onBackClick: (() -> Unit)? = null,
+    onSettingsClick: (() -> Unit)? = null,
+    onLogoutClick: (() -> Unit)? = null
+){
     Surface(
         color = Color(0xFF2E5939),
         modifier = Modifier.fillMaxWidth()
