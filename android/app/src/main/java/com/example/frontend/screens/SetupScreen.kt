@@ -180,7 +180,7 @@ fun SetupScreen(
             // PHYSICAL CONNECTIONS
 
             SetupSectionTitle("Physical Connections")
-
+            /*
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -217,7 +217,7 @@ fun SetupScreen(
                     }
                 }
             }
-
+*/
             // SENSOR INVENTORY
 
             Card(
