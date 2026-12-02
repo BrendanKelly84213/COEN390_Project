@@ -272,43 +272,6 @@ fun SetupScreen(
 
             SetupSectionTitle("Physical Connections")
 
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(230.dp),
-                shape = RoundedCornerShape(12.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = Color(0xFFE9EEE8)
-                )
-            ) {
-                Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            "Physical Setup Diagram",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = SetupGreen
-                        )
-
-                        Text(
-                            "Raspberry Pi and Relay",
-                            color = Color.Gray
-                        )
-
-                        Text(
-                            "Image placeholder",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color.Gray
-                        )
-                    }
-                }
-            }
-
             // -------------------------------------------------
             // SENSOR INVENTORY
             // -------------------------------------------------
