@@ -112,18 +112,18 @@ fun AddPhysicalDeviceDialog(
 
     val gpio = when (powerSource) {
         "WALL" -> when (selectedColumn to selectedRow) {
-            1 to 0 -> 17
-            1 to 1 -> 19
-            2 to 0 -> 24
-            2 to 1 -> 25
+            1 to 0 -> 5
+            1 to 1 -> 25
+            2 to 0 -> 26
+            2 to 1 -> 16
             else -> -1
         }
 
         else -> when (selectedColumn) {
-            1 -> 26
-            2 -> 27
-            3 -> 28
-            4 -> 16
+            1 -> 24
+            2 -> 19
+            3 -> 17
+            4 -> 27
             else -> -1
         }
     }

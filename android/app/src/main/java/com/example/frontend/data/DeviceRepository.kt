@@ -83,20 +83,20 @@ class DeviceRepository(
         return when (powerSource) {
             "WALL" -> {
                 when (column to row) {
-                    1 to 0 -> 17
-                    1 to 1 -> 19
-                    2 to 0 -> 24
-                    2 to 1 -> 25
+                    1 to 0 -> 5
+                    1 to 1 -> 25
+                    2 to 0 -> 26
+                    2 to 1 -> 16
                     else -> throw IllegalArgumentException("Invalid wall outlet position.")
                 }
             }
 
             "LOW_POWER" -> {
                 when (column to row) {
-                    1 to 0 -> 26
-                    2 to 0 -> 27
-                    3 to 0 -> 28
-                    4 to 0 -> 16
+                    1 to 0 -> 24
+                    2 to 0 -> 19
+                    3 to 0 -> 17
+                    4 to 0 -> 27
                     else -> throw IllegalArgumentException("Invalid low-power outlet position.")
                 }
             }
