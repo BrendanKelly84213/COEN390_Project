@@ -145,7 +145,7 @@ class PiGPIOBackend(GPIOBackend):
 
     mode = "real"
 
-    def __init__(self, *, active_high: bool = True) -> None:
+    def __init__(self, *, active_high: bool = False) -> None:
         self._active_high = active_high
         self._driver: str | None = None
         self._devices: dict[int, Any] = {}
@@ -245,7 +245,7 @@ def build_gpio_backend() -> GPIOBackend:
     """Select FakeGPIOBackend or PiGPIOBackend from environment variables."""
     gpio_mode = (os.getenv("GPIO_MODE") or "").strip().lower()
     sensor_mode = (os.getenv("SENSOR_MODE") or "").strip().lower()
-    active_high = _env_bool("GPIO_ACTIVE_HIGH", True)
+    active_high = _env_bool("GPIO_ACTIVE_HIGH", False)
 
     if gpio_mode == "fake":
         log.info("GPIO control using FakeGPIOBackend (GPIO_MODE=fake)")

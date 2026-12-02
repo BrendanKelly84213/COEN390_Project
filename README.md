@@ -138,8 +138,13 @@ Sensors, measurements, outlets (control units), and alerts are nested under
 each terrarium:
 
 ```text
+devices/{device_id}
+    device_id, claim_code, hostname, status ("unclaimed" | "claimed"),
+    max_terrariums, terrarium_ids (optional), owner_uid / household_id,
+    created_at, last_seen
+
 terrariums/{terrarium_id}
-    name, userId, members, created_at
+    name, device_id, userId, members, created_at
 
 terrariums/{terrarium_id}/sensors/{sensor_id}
     model, display_name, bus_id, i2c_address, type, outlet_id,
@@ -190,7 +195,10 @@ Supported modes (via `controlModeAuto` + `desiredState`, or optional `mode` /
 - **Always Off:** `controlModeAuto: false`, `desiredState: false` (or `mode: "always_off"`)
 - **Auto:** `controlModeAuto: true` (or `mode: "auto"`), using the outlet's own
   control thresholds (`sensorThresholdLow` / `sensorThresholdHigh` or
-  `control_thresholds`) against its linked sensor (`sensorId`):
+  `control_thresholds`) against its linked sensor (`sensorId`). One sensor
+  (such as an SHT35 measuring both temperature and humidity) can drive multiple
+  outlets simultaneously—for example, a heater and a humidifier—each evaluating
+  its own metric and thresholds independently:
   - `sensor_value < min_threshold` → **ON**
   - `sensor_value > max_threshold` → **OFF**
   - In between → **hold current state** (hysteresis)
@@ -200,13 +208,39 @@ GPIO environment variables:
 - `GPIO_MODE` - `fake` (in-memory mock for laptop testing) or `real` (Raspberry
   Pi `gpiozero` / `RPi.GPIO`). Defaults to `fake` when `SENSOR_MODE` is `fake`
   or `fake_alert`, otherwise `real`.
-- `GPIO_ACTIVE_HIGH` - `true` by default; set `false` for active-low relay
-  boards.
+- `GPIO_ACTIVE_HIGH` - `false` by default (active-low relays: GPIO LOW = ON,
+  GPIO HIGH = OFF); set `true` for active-high relay boards.
 - `GPIO_ALLOWED_PINS` - optional comma-separated allowlist of BCM pins (default
   `4–27`).
 
-Inspect live outlet decisions locally at `GET /api/v1/outlets` or
-`GET /api/v1/terrariums`.
+Inspect live outlet decisions locally at `GET /api/v1/outlets`,
+`GET /api/v1/terrariums`, or `GET /api/v1/device`.
+
+### Automatic Device Pairing (QR Code / Zero Terrarium Config)
+
+Instead of hardcoding `FIREBASE_TERRARIUM_IDS` on the Pi, each Raspberry Pi
+automatically derives a stable `device_id` from its hardware serial number
+(`/sys/firmware/devicetree/base/serial-number`) and a deterministic
+`XXXX-XXXX` `claim_code`.
+
+1. On startup, the Pi registers/heartbeats itself at `devices/{device_id}`
+   with `status: "unclaimed"` and its `claim_code`.
+2. Print or export the Pi's pairing QR code (encodes
+   `{"claim_code":"XXXX-XXXX","device_id":"..."}`):
+   ```bash
+   cd backend
+   source .venv/bin/activate
+   python -m scripts.show_device_qr
+   # Optional: save a printable sticker image
+   python -m scripts.show_device_qr --out device_qr.png
+   ```
+3. When the Android app scans the QR code (or enters `claim_code`), it marks
+   `devices/{device_id}` as `status: "claimed"` and links up to 2 terrariums
+   by setting `device_id` on `terrariums/{terrarium_id}` (and/or listing them
+   in `devices/{device_id}.terrarium_ids`).
+4. When `FIREBASE_TERRARIUM_IDS`, `FIREBASE_USER_ID`, and
+   `FIREBASE_HOUSEHOLD_ID` are unset, the Pi automatically discovers its
+   assigned terrariums via `device_id` without any manual config changes.
 
 ### Alerts
 
@@ -273,8 +307,16 @@ a specific sensor or force a specific reading.
   `GOOGLE_APPLICATION_CREDENTIALS` is also accepted.
 - `FIREBASE_PROJECT_ID` - optional project override; if set without a credentials
   file, application default credentials are used.
-- `FIREBASE_TERRARIUM_IDS` - comma-separated terrarium IDs assigned to this Pi
-  (recommended in multi-household databases).
+- `FIREBASE_DEVICE_ID` - optional device ID override (auto-derived from
+  Raspberry Pi CPU serial on Pi hardware, or persisted UUID on dev machines).
+- `FIREBASE_CLAIM_CODE` - optional pairing code override (deterministically
+  derived from `device_id` by default).
+- `FIREBASE_DEVICES_COLLECTION` - device registry collection (default:
+  `devices`).
+- `FIREBASE_DEVICE_HEARTBEAT_S` - how often to refresh `devices/{device_id}`
+  heartbeat, in seconds (default: `60`).
+- `FIREBASE_TERRARIUM_IDS` - optional comma-separated terrarium ID override
+  (if unset, the Pi auto-discovers terrariums assigned to its `device_id`).
 - `FIREBASE_USER_ID` - optional user/member ID used to scope terrariums when
   `FIREBASE_TERRARIUM_IDS` is unset (matches `userId` or `members`).
 - `FIREBASE_HOUSEHOLD_ID` - optional household/group ID filter when neither

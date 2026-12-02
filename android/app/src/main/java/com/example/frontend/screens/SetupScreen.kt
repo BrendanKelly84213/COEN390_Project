@@ -1,6 +1,8 @@
 package com.example.frontend.screens
 
 import android.util.Log
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -17,14 +19,17 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.ExposedDropdownMenuAnchorType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.draw.clip
 import com.example.frontend.components.TopBar
 import com.example.frontend.data.AvailableOutlet
 import com.example.frontend.data.AvailableSensor
+import com.example.frontend.data.ControllerRepository
 import com.example.frontend.data.DeviceRepository
+import com.example.frontend.data.PairedController
 import com.example.frontend.data.SensorRepository
 import com.example.frontend.data.Terrarium
 import com.example.frontend.data.TerrariumRepository
-import kotlinx.coroutines.delay
+
 
 private val SetupGreen = Color(0xFF2E5939)
 private val SetupCardColor = Color(0xFFF5F7F4)
@@ -47,6 +52,10 @@ fun SetupScreen(
         mutableStateOf<List<AvailableOutlet>>(emptyList())
     }
 
+    var controllers by remember {
+        mutableStateOf<List<PairedController>>(emptyList())
+    }
+
     var outletToDelete by remember {
         mutableStateOf<AvailableOutlet?>(null)
     }
@@ -55,19 +64,42 @@ fun SetupScreen(
         mutableStateOf<AvailableSensor?>(null)
     }
 
+    var isLoadingControllers by remember { mutableStateOf(true) }
     var isLoadingSensors by remember { mutableStateOf(true) }
     var isLoadingOutlets by remember { mutableStateOf(true) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
-    var sensorsExpanded by remember { mutableStateOf(false) }
-    var devicesExpanded by remember { mutableStateOf(false) }
+    var sensorsExpanded by remember { mutableStateOf(true) }
+    var devicesExpanded by remember { mutableStateOf(true) }
 
     var showAddSensorDialog by remember { mutableStateOf(false) }
     var showAddDeviceDialog by remember { mutableStateOf(false) }
 
+    val controllerRepository = remember { ControllerRepository() }
     val sensorRepository = remember { SensorRepository.create() }
     val terrariumRepository = remember { TerrariumRepository() }
     val deviceRepository = remember { DeviceRepository() }
+
+    // ---------------------------------------------------------
+    // PAIRED CONTROLLERS (RASPBERRY PI)
+    // ---------------------------------------------------------
+
+    DisposableEffect(controllerRepository) {
+        val listener = controllerRepository.listenToPairedControllers(
+            onUpdate = {
+                controllers = it
+                isLoadingControllers = false
+            },
+            onError = {
+                errorMessage = it.message ?: "Unable to load paired controllers."
+                isLoadingControllers = false
+            }
+        )
+
+        onDispose {
+            listener.remove()
+        }
+    }
 
     // ---------------------------------------------------------
     // SENSOR INVENTORY
@@ -120,7 +152,7 @@ fun SetupScreen(
                 isLoadingOutlets = false
             },
             onError = {
-                errorMessage = it.message ?: "Unable to load outlets."
+                errorMessage = it.message ?: ("Unable to load outlets.")
                 isLoadingOutlets = false
             }
         )
@@ -133,9 +165,18 @@ fun SetupScreen(
     val switchableOutlets = outlets
         .filter { it.switchable }
         .sortedWith(
-            compareBy<AvailableOutlet> { it.physicalRow }
+            compareBy<AvailableOutlet> { it.powerSource }
+                .thenBy { it.physicalRow }
                 .thenBy { it.physicalColumn }
         )
+
+    val wallOutlets = switchableOutlets.filter {
+        it.powerSource == "WALL"
+    }
+
+    val lowPowerOutlets = switchableOutlets.filter {
+        it.powerSource == "LOW_POWER"
+    }
 
     val assignedOutletCount = switchableOutlets.count {
         it.assignedTerrariumId.isNotBlank()
@@ -149,9 +190,8 @@ fun SetupScreen(
         modifier = Modifier.fillMaxSize()
     ) {
         TopBar(
-            onTerrariumClick = { terrariumId ->
-                onTerrariumClick(terrariumId)
-            }
+            onTerrariumClick = {terrariumId ->
+                onTerrariumClick(terrariumId)}
         )
 
         Column(
@@ -173,17 +213,66 @@ fun SetupScreen(
                 )
 
                 Text(
-                    text = "Manage your physical connections, devices and sensors.",
+                    text = "Pair your controller and manage physical devices and sensors.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = Color.Gray
                 )
             }
 
+            // RASPBERRY PI QR PAIRING & CONTROLLERS
+
+            ControllerPairingSection(
+                controllers = controllers,
+                terrariums = terrariums,
+                isLoading = isLoadingControllers,
+                controllerRepository = controllerRepository,
+                onTerrariumClick = onTerrariumClick
+            )
+
             // PHYSICAL CONNECTIONS
 
             SetupSectionTitle("Physical Connections")
 
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(230.dp),
+                shape = RoundedCornerShape(12.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = Color(0xFFE9EEE8)
+                )
+            ) {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            "Physical Setup Diagram",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = SetupGreen
+                        )
+
+                        Text(
+                            "Raspberry Pi and Relay",
+                            color = Color.Gray
+                        )
+
+                        Text(
+                            "Image placeholder",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color.Gray
+                        )
+                    }
+                }
+            }
+
+            // -------------------------------------------------
             // SENSOR INVENTORY
+            // -------------------------------------------------
 
             Card(
                 modifier = Modifier.fillMaxWidth(),
@@ -244,7 +333,9 @@ fun SetupScreen(
 
                         when {
                             isLoadingSensors -> {
-                                CircularProgressIndicator(color = SetupGreen)
+                                CircularProgressIndicator(
+                                    color = SetupGreen
+                                )
                             }
 
                             sensors.isEmpty() -> {
@@ -294,7 +385,9 @@ fun SetupScreen(
                 }
             }
 
+            // -------------------------------------------------
             // PHYSICAL DEVICE INVENTORY
+            // -------------------------------------------------
 
             Card(
                 modifier = Modifier.fillMaxWidth(),
@@ -317,20 +410,24 @@ fun SetupScreen(
                     ) {
                         Column {
                             Text(
-                                "Connected Devices",
+                                text = "Connected Devices",
                                 style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = SetupGreen
+                                color = SetupGreen,
+                                fontWeight = FontWeight.Bold
                             )
 
                             Text(
-                                "${switchableOutlets.size} of 4 physical outlets registered",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = Color.Gray
+                                text = "Wall Power: ${wallOutlets.size}/4",
+                                color = Color.DarkGray
                             )
 
                             Text(
-                                "$assignedOutletCount currently assigned to terrariums",
+                                text = "5V / Low Power: ${lowPowerOutlets.size}/4",
+                                color = Color.DarkGray
+                            )
+
+                            Text(
+                                text = "$assignedOutletCount of 8 connections assigned",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = Color.Gray
                             )
@@ -353,13 +450,13 @@ fun SetupScreen(
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = SetupGreen
                             ),
-                            enabled = switchableOutlets.size < 4
+                            enabled = wallOutlets.size < 4 || lowPowerOutlets.size < 4
                         ) {
                             Text("＋ Add Device")
                         }
 
                         Text(
-                            "Register a physical device connected to one of the four switchable relay outlets. " +
+                            "Register devices connected to the four Wall Power outlets or four 5V / Low Power connections. " +
                                     "Terrarium assignment is done separately from the terrarium screen.",
                             style = MaterialTheme.typography.bodySmall,
                             color = Color.Gray
@@ -372,7 +469,9 @@ fun SetupScreen(
                                     .padding(16.dp),
                                 contentAlignment = Alignment.Center
                             ) {
-                                CircularProgressIndicator(color = SetupGreen)
+                                CircularProgressIndicator(
+                                    color = SetupGreen
+                                )
                             }
                         } else if (switchableOutlets.isEmpty()) {
                             Text(
@@ -394,6 +493,7 @@ fun SetupScreen(
                         }
 
                         HorizontalDivider()
+
                     }
                 }
             }
@@ -456,11 +556,12 @@ fun SetupScreen(
 
     if (showAddDeviceDialog) {
         AddPhysicalDeviceDialog(
-            registeredOutlets = switchableOutlets,
+            registeredOutlets = outlets,
             onDismiss = {
                 showAddDeviceDialog = false
             },
-            onAdd = { name, type, column, row ->
+            onAdd = { name, type, powerSource, column, row ->
+
                 deviceRepository.addPhysicalOutlet(
                     name = name,
                     type = type,
@@ -472,9 +573,9 @@ fun SetupScreen(
                             "Registered physical device: $outletId"
                         )
 
+                    powerSource = powerSource,
+                    onSuccess = {
                         showAddDeviceDialog = false
-                        errorMessage = null
-                        devicesExpanded = true
                     },
                     onError = {
                         errorMessage = it.message
@@ -645,7 +746,9 @@ private fun SetupOutletCard(
                     modifier = Modifier.weight(1f)
                 )
 
-                IconButton(onClick = onDeleteClick) {
+                IconButton(
+                    onClick = onDeleteClick
+                ) {
                     Icon(
                         imageVector = Icons.Default.Delete,
                         contentDescription = "Delete device",
@@ -659,13 +762,30 @@ private fun SetupOutletCard(
             )
 
             Text(
-                "Physical ID: ${outlet.id}",
+                "Type: ${outlet.type.ifBlank { "Not specified" }}",
+                style = MaterialTheme.typography.bodyMedium
+            )
+
+            Text(
+                "Power Source: ${
+                    if (outlet.powerSource == "LOW_POWER") {
+                        "5V / Low Power"
+                    } else {
+                        "Wall Power"
+                    }
+                }",
                 style = MaterialTheme.typography.bodySmall,
                 color = Color.Gray
             )
 
             Text(
                 "Physical Position: (${outlet.physicalColumn}, ${outlet.physicalRow})",
+                style = MaterialTheme.typography.bodySmall,
+                color = Color.Gray
+            )
+
+            Text(
+                "GPIO: ${outlet.gpio}",
                 style = MaterialTheme.typography.bodySmall,
                 color = Color.Gray
             )
@@ -763,7 +883,9 @@ private fun SensorSetupCard(
                         )
                 )
 
-                IconButton(onClick = onDeleteClick) {
+                IconButton(
+                    onClick = onDeleteClick
+                ) {
                     Icon(
                         imageVector = Icons.Default.Delete,
                         contentDescription = "Delete sensor",
@@ -821,50 +943,60 @@ private fun SensorSetupCard(
 // ADD PHYSICAL DEVICE DIALOG
 // ---------------------------------------------------------
 
+
 @Composable
 private fun AddPhysicalDeviceDialog(
     registeredOutlets: List<AvailableOutlet>,
     onDismiss: () -> Unit,
-    onAdd: (String, String, Int, Int) -> Unit
+    onAdd: (String, String, String, Int, Int) -> Unit
 ) {
-    var deviceName by remember { mutableStateOf("") }
-    var selectedType by remember { mutableStateOf("Heat") }
-    var selectedColumn by remember { mutableIntStateOf(-1) }
-    var selectedRow by remember { mutableIntStateOf(-1) }
-    var typeExpanded by remember { mutableStateOf(false) }
-    var validationError by remember { mutableStateOf<String?>(null) }
-    var nameLimitWarning by remember { mutableStateOf(false) }
+    var name by remember { mutableStateOf("") }
+    var deviceType by remember { mutableStateOf("Heat") }
+    var powerSource by remember { mutableStateOf("WALL") }
+
+    var selectedColumn by remember { mutableIntStateOf(1) }
+    var selectedRow by remember { mutableIntStateOf(0) }
+
+    val occupiedPositions = registeredOutlets
+        .filter { it.powerSource == powerSource }
+        .map { it.physicalColumn to it.physicalRow }
+        .toSet()
+
+    val gpio = when (powerSource) {
+        "WALL" -> when (selectedColumn to selectedRow) {
+            1 to 0 -> 17
+            1 to 1 -> 19
+            2 to 0 -> 24
+            2 to 1 -> 25
+            else -> -1
+        }
 
     val deviceTypes = listOf(
         "Heat",
         "Light",
         "Humidity"
     )
+        else -> when (selectedColumn) {
+            1 -> 26
+            2 -> 27
+            3 -> 28
+            4 -> 16
+            else -> -1
+        }
+    }
 
-    val occupiedPositions = registeredOutlets.map {
-        it.physicalColumn to it.physicalRow
-    }.toSet()
+    val selectedPositionOccupied =
+        (selectedColumn to selectedRow) in occupiedPositions
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
-            Text("Register Physical Device")
+            Text("Add Physical Device")
         },
         text = {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 600.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text(
-                    "Device Information",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = SetupGreen
-                )
-
                 OutlinedTextField(
                     value = deviceName,
                     onValueChange = { newValue ->
@@ -885,187 +1017,175 @@ private fun AddPhysicalDeviceDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                if (nameLimitWarning) {
-                    LaunchedEffect(nameLimitWarning) {
-                        delay(2000)
-                        nameLimitWarning = false
-                    }
+                Text(
+                    "Device Type",
+                    fontWeight = FontWeight.Bold
+                )
 
-                    Text(
-                        "Maximum of 30 characters.",
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodySmall
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf("Heat", "Light", "Humidity").forEach { type ->
+                        FilterChip(
+                            selected = deviceType == type,
+                            onClick = { deviceType = type },
+                            label = { Text(type) }
+                        )
+                    }
+                }
+
+                Text(
+                    "Power Connection",
+                    fontWeight = FontWeight.Bold
+                )
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilterChip(
+                        selected = powerSource == "WALL",
+                        onClick = {
+                            powerSource = "WALL"
+                            selectedColumn = 1
+                            selectedRow = 0
+                        },
+                        label = { Text("Wall Power") }
+                    )
+
+                    FilterChip(
+                        selected = powerSource == "LOW_POWER",
+                        onClick = {
+                            powerSource = "LOW_POWER"
+                            selectedColumn = 1
+                            selectedRow = 0
+                        },
+                        label = { Text("5V / Low Power") }
                     )
                 }
 
                 Text(
-                    "Device Type",
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Medium
+                    "Select Physical Connection",
+                    fontWeight = FontWeight.Bold
                 )
 
-                Box {
-                    OutlinedButton(
-                        onClick = {
-                            typeExpanded = true
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(selectedType)
-                    }
+                if (powerSource == "WALL") {
 
-                    DropdownMenu(
-                        expanded = typeExpanded,
-                        onDismissRequest = {
-                            typeExpanded = false
-                        },
-                        modifier = Modifier.fillMaxWidth(0.8f)
-                    ) {
-                        deviceTypes.forEach { type ->
-                            DropdownMenuItem(
-                                text = {
-                                    Text(type)
-                                },
-                                onClick = {
-                                    selectedType = type
-                                    typeExpanded = false
-                                }
-                            )
-                        }
-                    }
-                }
-
-                HorizontalDivider()
-
-                Text(
-                    "Select Physical Outlet",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = SetupGreen
-                )
-
-                Text(
-                    "The first column contains the two always-on connections. Select one of the four remaining positions.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Color.Gray
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    repeat(3) { column ->
-                        Box(
-                            modifier = Modifier.weight(1f),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                "Column $column",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color.Gray
-                            )
-                        }
-                    }
-                }
-
-                repeat(2) { row ->
+                    // WALL POWER: 2 rows x 3 columns
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        repeat(3) { column ->
 
-                            val isAlwaysOn = column == 0
-                            val isOccupied =
-                                (column to row) in occupiedPositions
-
-                            val isSelected =
-                                selectedColumn == column &&
-                                        selectedRow == row
-
-                            val enabled =
-                                !isAlwaysOn && !isOccupied
-
-                            Button(
-                                onClick = {
-                                    selectedColumn = column
-                                    selectedRow = row
-                                    validationError = null
-                                },
-                                enabled = enabled,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .aspectRatio(1f),
-                                shape = RoundedCornerShape(8.dp),
-                                contentPadding = PaddingValues(2.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = when {
-                                        isSelected -> SetupGreen
-                                        isAlwaysOn ->
-                                            Color(0xFFD7DDD5)
-
-                                        isOccupied ->
-                                            Color(0xFFE1E1E1)
-
-                                        else ->
-                                            Color(0xFFE9EEE8)
-                                    },
-                                    contentColor = when {
-                                        isSelected -> Color.White
-
-                                        isAlwaysOn || isOccupied ->
-                                            Color.Gray
-
-                                        else ->
-                                            SetupGreen
-                                    },
-                                    disabledContainerColor = when {
-                                        isAlwaysOn ->
-                                            Color(0xFFD7DDD5)
-
-                                        else ->
-                                            Color(0xFFE1E1E1)
-                                    },
-                                    disabledContentColor = Color.Gray
-                                )
-                            ) {
-                                Column(
-                                    horizontalAlignment =
-                                        Alignment.CenterHorizontally,
-                                    verticalArrangement =
-                                        Arrangement.Center
+                        // First column: always-on connections
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            repeat(2) { row ->
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .aspectRatio(1f)
+                                        .background(
+                                            MaterialTheme.colorScheme.surfaceVariant,
+                                            RoundedCornerShape(10.dp)
+                                        ),
+                                    contentAlignment = Alignment.Center
                                 ) {
-                                    Text(
-                                        "($column,$row)",
-                                        style =
-                                            MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.Bold
-                                    )
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        Text(
+                                            "0",
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            "Always On",
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                    }
+                                }
+                            }
+                        }
 
-                                    Text(
-                                        when {
-                                            isAlwaysOn ->
-                                                "Always On"
+                        // Vertical divider
+                        VerticalDivider(
+                            modifier = Modifier
+                                .height(120.dp),
+                            color = MaterialTheme.colorScheme.outline
+                        )
 
-                                            isOccupied ->
-                                                "Registered"
+                        // Selectable columns 1 and 2
+                        Row(
+                            modifier = Modifier.weight(2f),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            (1..2).forEach { column ->
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    (0..1).forEach { row ->
+                                        val position = column to row
+                                        val occupied =
+                                            position in occupiedPositions
 
-                                            isSelected ->
-                                                "Selected"
+                                        val selected =
+                                            selectedColumn == column &&
+                                                    selectedRow == row
 
-                                            else ->
-                                                "Available"
-                                        },
-                                        style =
-                                            MaterialTheme.typography.labelSmall
-                                    )
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .aspectRatio(1f)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(
+                                                    when {
+                                                        occupied ->
+                                                            MaterialTheme.colorScheme.surfaceVariant
+
+                                                        selected ->
+                                                            SetupGreen
+
+                                                        else ->
+                                                            MaterialTheme.colorScheme.surface
+                                                    }
+                                                )
+                                                .border(
+                                                    width = 1.dp,
+                                                    color = when {
+                                                        selected -> SetupGreen
+                                                        occupied -> MaterialTheme.colorScheme.outlineVariant
+                                                        else -> MaterialTheme.colorScheme.outline
+                                                    },
+                                                    shape = RoundedCornerShape(10.dp)
+                                                )
+                                                .clickable(
+                                                    enabled = !occupied
+                                                ) {
+                                                    selectedColumn = column
+                                                    selectedRow = row
+                                                },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                "${column},${row}",
+                                                color = when {
+                                                    selected -> Color.White
+                                                    occupied -> MaterialTheme.colorScheme.onSurfaceVariant
+                                                    else -> MaterialTheme.colorScheme.onSurface
+                                                },
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
-                }
 
-                HorizontalDivider()
+                } else {
 
                 Card(
                     colors = CardDefaults.cardColors(
@@ -1122,55 +1242,92 @@ private fun AddPhysicalDeviceDialog(
                                     }
                                 }"
                             )
+                    // LOW POWER: four selectable squares in one row
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        (1..4).forEach { column ->
+                            val position = column to 0
+                            val occupied = position in occupiedPositions
+                            val selected = selectedColumn == column
+
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .aspectRatio(1f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(
+                                        when {
+                                            occupied ->
+                                                MaterialTheme.colorScheme.surfaceVariant
+
+                                            selected ->
+                                                SetupGreen
+
+                                            else ->
+                                                MaterialTheme.colorScheme.surface
+                                        }
+                                    )
+                                    .border(
+                                        width = 1.dp,
+                                        color = when {
+                                            selected -> SetupGreen
+                                            occupied -> MaterialTheme.colorScheme.outlineVariant
+                                            else -> MaterialTheme.colorScheme.outline
+                                        },
+                                        shape = RoundedCornerShape(10.dp)
+                                    )
+                                    .clickable(enabled = !occupied) {
+                                        selectedColumn = column
+                                        selectedRow = 0
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    "$column",
+                                    fontWeight = FontWeight.Bold,
+                                    color = when {
+                                        selected -> Color.White
+                                        occupied -> MaterialTheme.colorScheme.onSurfaceVariant
+                                        else -> MaterialTheme.colorScheme.onSurface
+                                    }
+                                )
+                            }
                         }
                     }
                 }
 
-                validationError?.let {
+                if (selectedPositionOccupied) {
                     Text(
-                        it,
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodySmall
+                        "This connection is already registered.",
+                        color = MaterialTheme.colorScheme.error
                     )
                 }
+
+                Text(
+                    "GPIO: $gpio",
+                    fontWeight = FontWeight.Bold,
+                    color = SetupGreen
+                )
             }
         },
         confirmButton = {
             TextButton(
+                enabled = name.isNotBlank() &&
+                        !selectedPositionOccupied &&
+                        gpio >= 0,
                 onClick = {
-                    when {
-                        deviceName.isBlank() -> {
-                            validationError =
-                                "Enter a device name."
-                        }
-
-                        selectedColumn !in 1..2 ||
-                                selectedRow !in 0..1 -> {
-                            validationError =
-                                "Select an available switchable outlet."
-                        }
-
-                        (selectedColumn to selectedRow) in
-                                occupiedPositions -> {
-                            validationError =
-                                "That physical outlet is already registered."
-                        }
-
-                        else -> {
-                            onAdd(
-                                deviceName.trim(),
-                                selectedType,
-                                selectedColumn,
-                                selectedRow
-                            )
-                        }
-                    }
+                    onAdd(
+                        name.trim(),
+                        deviceType,
+                        powerSource,
+                        selectedColumn,
+                        selectedRow
+                    )
                 }
             ) {
-                Text(
-                    "Register Device",
-                    color = SetupGreen
-                )
+                Text("Add")
             }
         },
         dismissButton = {
@@ -1180,6 +1337,7 @@ private fun AddPhysicalDeviceDialog(
         }
     )
 }
+
 
 // ---------------------------------------------------------
 // ADD SENSOR DIALOG
@@ -1212,6 +1370,8 @@ private fun AddSensorDialog(
     // ---------------------------------------------------------
     // FIND OCCUPIED PHYSICAL POSITIONS
     // ---------------------------------------------------------
+    // Extract occupied matrix positions from registered sensor IDs.
+    // Example: sensor_12 means column 1, row 2.
 
     val occupiedPositions = registeredSensors.mapNotNull { sensor ->
         val position = sensor.id.removePrefix("sensor_")
@@ -1286,13 +1446,15 @@ private fun AddSensorDialog(
 
                 OutlinedTextField(
                     value = sensorName,
-                    onValueChange = { newValue ->
-                        if (newValue.length <= 30) {
-                            sensorName = newValue
-                            validationError = null
-                        } else {
-                            sensorNameLimitWarning = true
-                        }
+                    onValueChange = {
+                        sensorName = it
+                        validationError = null
+                    },
+                    label = {
+                        Text("Sensor Name")
+                    },
+                    placeholder = {
+                        Text("e.g. Left Side")
                     },
                     label = {
                         Text("Sensor Name")
@@ -1304,26 +1466,19 @@ private fun AddSensorDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                if (sensorNameLimitWarning) {
-                    LaunchedEffect(sensorNameLimitWarning) {
-                        delay(2000)
-                        sensorNameLimitWarning = false
-                    }
-
-                    Text(
-                        "Maximum of 30 characters.",
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                }
-
-                // SENSOR MODEL DROPDOWN
-
-                ExposedDropdownMenuBox(
-                    expanded = modelExpanded,
-                    onExpandedChange = {
-                        modelExpanded = !modelExpanded
+                OutlinedTextField(
+                    value = sensorModel,
+                    onValueChange = {
+                        sensorModel = it
+                        validationError = null
                     },
+                    label = {
+                        Text("Sensor Model")
+                    },
+                    placeholder = {
+                        Text("e.g. SHT31")
+                    },
+                    singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     OutlinedTextField(
@@ -1341,36 +1496,12 @@ private fun AddSensorDialog(
                                 expanded = modelExpanded
                             )
                         },
-                        modifier = Modifier
-                            .menuAnchor(
-                                ExposedDropdownMenuAnchorType.PrimaryNotEditable
-                            )
-                            .fillMaxWidth(),
+                        modifier = Modifier .fillMaxWidth(),
+                          
                         isError =
                             validationError ==
                                     "Select a sensor model."
                     )
-
-                    ExposedDropdownMenu(
-                        expanded = modelExpanded,
-                        onDismissRequest = {
-                            modelExpanded = false
-                        }
-                    ) {
-                        sensorModels.forEach { model ->
-                            DropdownMenuItem(
-                                text = {
-                                    Text(model)
-                                },
-                                onClick = {
-                                    sensorModel = model
-                                    validationError = null
-                                    modelExpanded = false
-                                }
-                            )
-                        }
-                    }
-                }
 
                 // SHOW DUPLICATE MODEL WARNING
 
