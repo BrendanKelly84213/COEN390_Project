@@ -6,7 +6,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
@@ -16,16 +15,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import com.example.frontend.components.DEFAULT_LIVESTREAM_URL
 import com.example.frontend.components.LivestreamPlayer
 import com.example.frontend.components.TopBar
 import com.example.frontend.data.AvailableOutlet
 import com.example.frontend.data.AvailableSensor
 import com.example.frontend.data.DeviceRepository
 import com.example.frontend.data.LivestreamRepository
+import com.example.frontend.data.LivestreamConfig
 import com.example.frontend.data.TerrariumDevice
 import com.example.frontend.data.SensorReading
 import com.example.frontend.data.SensorRepository
@@ -48,7 +46,10 @@ fun TerrariumScreen(
     var assignedDevices by remember { mutableStateOf<List<TerrariumDevice>>(emptyList()) }
     var availableOutlets by remember { mutableStateOf<List<AvailableOutlet>>(emptyList()) }
     var terrariumName by remember { mutableStateOf("Loading terrarium...") }
-    var livestreamUrl by remember { mutableStateOf(DEFAULT_LIVESTREAM_URL) }
+    var livestreamConfig by remember { mutableStateOf<LivestreamConfig?>(null) }
+    var isEnablingLivestream by remember { mutableStateOf(false) }
+    var showRemoveLivestreamDialog by remember { mutableStateOf(false) }
+    var isRemovingLivestream by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
     var showAddSensorDialog by remember { mutableStateOf(false) }
@@ -64,12 +65,14 @@ fun TerrariumScreen(
     val deviceRepository = remember { DeviceRepository() }
     val livestreamRepository = remember { LivestreamRepository() }
 
-    DisposableEffect(livestreamRepository, terrariumId) {
-        val listener = livestreamRepository.listenToStreamUrl(
-            terrariumId = terrariumId,
-            onUpdate = { resolvedUrl -> livestreamUrl = resolvedUrl },
+    // All terrarium screens observe the same physical camera assignment.
+    // Only the terrarium that owns the assignment displays the livestream.
+    DisposableEffect(livestreamRepository) {
+        val listener = livestreamRepository.listenToStream(
+            onUpdate = { config -> livestreamConfig = config },
             onError = { exception ->
-                Log.w("TerrariumScreen", "Using fallback livestream URL", exception)
+                Log.e("TerrariumScreen", "Failed to retrieve camera configuration", exception)
+                errorMessage = exception.message ?: "Unable to retrieve camera configuration."
             }
         )
         onDispose { listener.remove() }
@@ -155,6 +158,7 @@ fun TerrariumScreen(
         containerColor = sageGreen,
         topBar = {
             TopBar(
+                onBackClick = onBackClick,
                 onTerrariumClick = { terrariumId ->
                     onTerrariumClick(terrariumId)
                 }
@@ -176,15 +180,80 @@ fun TerrariumScreen(
             }
 
             item {
-                Text("Livestream", style = MaterialTheme.typography.titleMedium)
-                Spacer(modifier = Modifier.height(8.dp))
-                LivestreamPlayer(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(16f / 9f),
-                    streamUrl = livestreamUrl,
-                    onExpandClick = onLivestreamClick
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Livestream", style = MaterialTheme.typography.titleMedium)
+
+                    when {
+                        livestreamConfig?.terrariumId == terrariumId -> {
+                            val assignedStream = livestreamConfig
+                            if (assignedStream != null) {
+                                LivestreamPlayer(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .aspectRatio(16f / 9f),
+                                    streamUrl = assignedStream.url,
+                                    onExpandClick = onLivestreamClick
+                                )
+                            }
+
+                            OutlinedButton(
+                                onClick = { showRemoveLivestreamDialog = true },
+                                enabled = !isRemovingLivestream,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Disable Livestream")
+                            }
+                        }
+
+                        livestreamConfig == null -> {
+                            Text(
+                                "No camera is assigned to this terrarium. Enable the livestream to retrieve the Raspberry Pi camera URL automatically.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+
+                            Button(
+                                onClick = {
+                                    isEnablingLivestream = true
+                                    errorMessage = null
+                                    livestreamRepository.enableLivestream(
+                                        terrariumId = terrariumId,
+                                        onSuccess = { isEnablingLivestream = false },
+                                        onError = { exception ->
+                                            isEnablingLivestream = false
+                                            errorMessage = exception.message
+                                                ?: "Unable to enable livestream."
+                                        }
+                                    )
+                                },
+                                enabled = !isEnablingLivestream,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color(0xFF2E5939)
+                                )
+                            ) {
+                                if (isEnablingLivestream) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        color = Color.White,
+                                        strokeWidth = 2.dp
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Enabling...")
+                                } else {
+                                    Text("Enable Livestream")
+                                }
+                            }
+                        }
+
+                        else -> {
+                            Text(
+                                "The camera is currently assigned to another terrarium. Disable its livestream there before enabling it here.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
             }
 
             item {
@@ -751,6 +820,54 @@ fun TerrariumScreen(
                         showAddDeviceDialog = false
                         selectedOutletId = ""
                     }
+                ) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    if (showRemoveLivestreamDialog) {
+        AlertDialog(
+            onDismissRequest = {
+                if (!isRemovingLivestream) showRemoveLivestreamDialog = false
+            },
+            title = { Text("Remove Livestream") },
+            text = {
+                Text("Remove the camera assignment from this terrarium? The camera will then be available to another terrarium.")
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !isRemovingLivestream,
+                    onClick = {
+                        isRemovingLivestream = true
+                        livestreamRepository.removeStream(
+                            terrariumId = terrariumId,
+                            onSuccess = {
+                                isRemovingLivestream = false
+                                showRemoveLivestreamDialog = false
+                                errorMessage = null
+                            },
+                            onError = { exception ->
+                                isRemovingLivestream = false
+                                errorMessage = exception.message
+                                    ?: "Unable to remove the livestream assignment."
+                                showRemoveLivestreamDialog = false
+                            }
+                        )
+                    }
+                ) {
+                    if (isRemovingLivestream) {
+                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                    } else {
+                        Text("Remove", color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !isRemovingLivestream,
+                    onClick = { showRemoveLivestreamDialog = false }
                 ) {
                     Text("Cancel")
                 }
