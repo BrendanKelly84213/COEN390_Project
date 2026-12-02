@@ -21,7 +21,7 @@ import com.example.frontend.data.SensorReading
 import com.example.frontend.data.SensorRepository
 import com.example.frontend.data.Terrarium
 import com.example.frontend.data.TerrariumRepository
-import com.example.frontend.ui.theme.lightGreen
+import com.example.frontend.ui.theme.LocalAppColors
 import kotlinx.coroutines.delay
 import com.example.frontend.data.LivestreamRepository
 
@@ -175,7 +175,7 @@ fun DashboardScreen(
     // ---------------------------------------------------------
 
     Scaffold(
-        modifier = Modifier.background(lightGreen),
+        containerColor = LocalAppColors.current.dashboardBackground,
         topBar = {
             TopBar(
                 onTerrariumClick = onTerrariumClick
@@ -212,7 +212,7 @@ fun DashboardScreen(
                             showCreateDialog = true
                         },
                         colors = ButtonDefaults.textButtonColors(
-                            containerColor = Color(0xFF2E5939),
+                            containerColor = LocalAppColors.current.actionButton,
                             contentColor = Color.White
                         ),
                         shape = RoundedCornerShape(8.dp)

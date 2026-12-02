@@ -10,9 +10,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
 import com.example.frontend.components.TopBar
-import com.example.frontend.ui.theme.sageGreen
 import androidx.compose.ui.tooling.preview.Preview
 import com.example.frontend.ui.theme.FrontendTheme
+import com.example.frontend.ui.theme.LocalAppColors
 
 @Composable
 fun ProfileScreen(
@@ -23,7 +23,7 @@ fun ProfileScreen(
     userEmail: String = "user@example.com"
 ) {
     Scaffold(
-        containerColor = sageGreen,
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopBar(
                 onSettingsClick = onSettingsClick,
@@ -48,7 +48,7 @@ fun ProfileScreen(
             Surface(
                 modifier = Modifier.size(100.dp),
                 shape = CircleShape,
-                color = Color(0xFF2E5939)
+                color = LocalAppColors.current.actionButton
             ) {
                 Box(
                     contentAlignment = Alignment.Center
@@ -115,7 +115,8 @@ fun ProfileScreen(
                 },
                 modifier = Modifier.fillMaxWidth(),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = Color(0xFF2E5939)
+                    containerColor = LocalAppColors.current.actionButton,
+                    contentColor = Color.White
                 )
             ) {
                 Text("Edit Profile")

@@ -17,7 +17,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
 import com.example.frontend.data.SensorReading
-import com.example.frontend.ui.theme.sageGreen
+import com.example.frontend.ui.theme.LocalAppColors
 
 @Composable
 fun TerrariumCard(
@@ -41,7 +41,7 @@ fun TerrariumCard(
         modifier = modifier,
         onClick = onClick,
         colors = CardDefaults.cardColors(
-            containerColor = sageGreen
+            containerColor = LocalAppColors.current.terrariumCardBackground
         )
     ) {
         Column(
@@ -91,7 +91,7 @@ fun TerrariumCard(
                 Text(
                     text = "No sensors connected yet.",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = Color.DarkGray,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(vertical = 8.dp)
                 )
             } else {
@@ -110,7 +110,7 @@ fun TerrariumCard(
                                 .fillMaxWidth(),
                             shape = RoundedCornerShape(12.dp),
                             colors = CardDefaults.cardColors(
-                                containerColor = Color.White
+                                containerColor = MaterialTheme.colorScheme.surface
                             )
                         ) {
                             Column(
@@ -128,7 +128,7 @@ fun TerrariumCard(
                                             "no-name"
                                         },
                                         style = MaterialTheme.typography.titleMedium,
-                                        color = Color(0xFF2E5939),
+                                        color = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.weight(1f)
                                     )
 
@@ -142,7 +142,7 @@ fun TerrariumCard(
                                         Icon(
                                             imageVector = Icons.Default.Edit,
                                             contentDescription = "Rename sensor",
-                                            tint = Color(0xFF2E5939),
+                                            tint = MaterialTheme.colorScheme.primary,
                                             modifier = Modifier.size(18.dp)
                                         )
                                     }
@@ -151,7 +151,7 @@ fun TerrariumCard(
                                 Text(
                                     text = sensor.id,
                                     style = MaterialTheme.typography.titleSmall,
-                                    color = Color(0xFF808080)
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
 
                                 HorizontalDivider()

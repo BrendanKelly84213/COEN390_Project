@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import com.example.frontend.data.ControllerRepository
 import com.example.frontend.data.PairedController
 import com.example.frontend.data.Terrarium
+import com.example.frontend.ui.theme.LocalAppColors
 import com.google.android.gms.common.moduleinstall.InstallStatusListener
 import com.google.android.gms.common.moduleinstall.ModuleInstall
 import com.google.android.gms.common.moduleinstall.ModuleInstallRequest
@@ -35,11 +36,6 @@ import com.google.android.gms.common.moduleinstall.ModuleInstallStatusUpdate.Ins
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
-
-private val PairingGreen = Color(0xFF2E5939)
-private val PairingCardColor = Color(0xFFF5F7F4)
-private val OnlineGreen = Color(0xFF2E7D32)
-private val OfflineGray = Color(0xFF757575)
 
 @Composable
 fun ControllerPairingSection(
@@ -215,7 +211,7 @@ fun ControllerPairingSection(
 
     Card(
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = PairingCardColor)
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -232,7 +228,7 @@ fun ControllerPairingSection(
                     Text(
                         text = "Paired Controllers",
                         style = MaterialTheme.typography.titleMedium,
-                        color = PairingGreen,
+                        color = MaterialTheme.colorScheme.primary,
                         fontWeight = FontWeight.Bold
                     )
 
@@ -244,13 +240,13 @@ fun ControllerPairingSection(
                             else -> "${controllers.size} controllers paired"
                         },
                         style = MaterialTheme.typography.bodySmall,
-                        color = Color.Gray
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
 
                 Text(
                     text = if (expanded) "▲" else "▼",
-                    color = PairingGreen
+                    color = MaterialTheme.colorScheme.primary
                 )
             }
 
@@ -265,7 +261,10 @@ fun ControllerPairingSection(
                         onClick = { startQrScan() },
                         enabled = !isScanningOrLookingUp,
                         modifier = Modifier.weight(1f),
-                        colors = ButtonDefaults.buttonColors(containerColor = PairingGreen)
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = LocalAppColors.current.actionButton,
+                            contentColor = Color.White
+                        )
                     ) {
                         if (isScanningOrLookingUp) {
                             CircularProgressIndicator(
@@ -292,8 +291,10 @@ fun ControllerPairingSection(
                         },
                         enabled = !isScanningOrLookingUp,
                         modifier = Modifier.weight(1f),
-                        border = BorderStroke(1.dp, PairingGreen),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = PairingGreen)
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            contentColor = MaterialTheme.colorScheme.primary
+                        )
                     ) {
                         Text("Enter Code")
                     }
@@ -302,7 +303,7 @@ fun ControllerPairingSection(
                 statusMessage?.let { msg ->
                     Text(
                         text = msg,
-                        color = OnlineGreen,
+                        color = LocalAppColors.current.statusOnText,
                         style = MaterialTheme.typography.bodySmall
                     )
                 }
@@ -323,7 +324,7 @@ fun ControllerPairingSection(
                                 .padding(vertical = 8.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            CircularProgressIndicator(color = PairingGreen)
+                            CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                         }
                     }
 
@@ -332,7 +333,7 @@ fun ControllerPairingSection(
                             text = "Scan the pairing QR code provided with your controller (or enter its XXXX-XXXX claim code) " +
                                     "to pair it and automatically sync up to 2 terrariums.",
                             style = MaterialTheme.typography.bodySmall,
-                            color = Color.Gray
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
 
@@ -467,11 +468,13 @@ private fun ControllerSetupCard(
 ) {
     val online = controller.isOnline()
     val terrariumById = remember(terrariums) { terrariums.associateBy { it.id } }
+    val onlineColor = LocalAppColors.current.statusOnText
+    val offlineColor = MaterialTheme.colorScheme.onSurfaceVariant
 
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(10.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White)
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
         Column(
             modifier = Modifier.padding(14.dp),
@@ -491,7 +494,7 @@ private fun ControllerSetupCard(
                             text = controller.displayName,
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
-                            color = PairingGreen
+                            color = MaterialTheme.colorScheme.primary
                         )
 
                         Row(
@@ -502,12 +505,12 @@ private fun ControllerSetupCard(
                                 modifier = Modifier
                                     .size(8.dp)
                                     .clip(CircleShape)
-                                    .background(if (online) OnlineGreen else OfflineGray)
+                                    .background(if (online) onlineColor else offlineColor)
                             )
                             Text(
                                 text = if (online) "Online" else "Offline",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (online) OnlineGreen else OfflineGray,
+                                color = if (online) onlineColor else offlineColor,
                                 fontWeight = FontWeight.Medium
                             )
                         }
@@ -517,14 +520,14 @@ private fun ControllerSetupCard(
                         text = "Code: ${controller.claimCode} • ID: ${controller.deviceId}",
                         style = MaterialTheme.typography.bodySmall,
                         fontFamily = FontFamily.Monospace,
-                        color = Color.Gray
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
 
                     controller.lastSeenMillis?.let { lastSeen ->
                         Text(
                             text = formatLastSeen(lastSeen),
                             style = MaterialTheme.typography.labelSmall,
-                            color = Color.Gray
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
@@ -544,14 +547,14 @@ private fun ControllerSetupCard(
                 text = "Linked Terrariums (${linkedTerrariumIds.size}/${controller.maxTerrariums})",
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.SemiBold,
-                color = PairingGreen
+                color = MaterialTheme.colorScheme.primary
             )
 
             if (linkedTerrariumIds.isEmpty()) {
                 Text(
                     text = "No terrariums linked yet.",
                     style = MaterialTheme.typography.bodySmall,
-                    color = Color.Gray
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -561,7 +564,7 @@ private fun ControllerSetupCard(
                         Text(
                             text = "• $label",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = PairingGreen,
+                            color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.clickable(enabled = terrarium != null) {
                                 onTerrariumClick(tid)
                             }
@@ -573,8 +576,10 @@ private fun ControllerSetupCard(
             OutlinedButton(
                 onClick = onManageTerrariumsClick,
                 modifier = Modifier.fillMaxWidth(),
-                border = BorderStroke(1.dp, PairingGreen),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = PairingGreen)
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    contentColor = MaterialTheme.colorScheme.primary
+                )
             ) {
                 Text("Manage Linked Terrariums")
             }
@@ -602,7 +607,7 @@ private fun ManualClaimCodeDialog(
                 Text(
                     text = "Enter the 8-character claim code provided with your controller (for example, A7K9-2P3Q).",
                     style = MaterialTheme.typography.bodySmall,
-                    color = Color.Gray
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
                 OutlinedTextField(
@@ -654,7 +659,7 @@ private fun ManualClaimCodeDialog(
                         strokeWidth = 2.dp
                     )
                 } else {
-                    Text("Find Controller", color = PairingGreen)
+                    Text("Find Controller", color = MaterialTheme.colorScheme.primary)
                 }
             }
         },
@@ -702,21 +707,21 @@ private fun LinkControllerDialog(
                 Text(
                     text = "${controller.displayName} (${controller.claimCode})",
                     style = MaterialTheme.typography.titleSmall,
-                    color = PairingGreen,
+                    color = MaterialTheme.colorScheme.primary,
                     fontWeight = FontWeight.Bold
                 )
 
                 Text(
                     text = "Select up to $maxAllowed terrarium${if (maxAllowed == 1) "" else "s"} for this controller to manage.",
                     style = MaterialTheme.typography.bodySmall,
-                    color = Color.Gray
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
                 if (terrariums.isEmpty()) {
                     Text(
                         text = "You haven't created any terrariums yet. You can pair this controller now and link terrariums later.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = Color.Gray
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 } else {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -755,20 +760,27 @@ private fun LinkControllerDialog(
                                             selectedIds - terrarium.id
                                         }
                                     },
-                                    colors = CheckboxDefaults.colors(checkedColor = PairingGreen)
+                                    colors = CheckboxDefaults.colors(
+                                        checkedColor = LocalAppColors.current.actionButton,
+                                        checkmarkColor = Color.White
+                                    )
                                 )
 
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = terrarium.name,
                                         style = MaterialTheme.typography.bodyMedium,
-                                        color = if (isAtLimit) Color.Gray else Color.Unspecified
+                                        color = if (isAtLimit) {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        } else {
+                                            Color.Unspecified
+                                        }
                                     )
                                     if (linkedElsewhere) {
                                         Text(
                                             text = "Currently linked to another controller (will reassign)",
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = Color.Gray
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
                                 }
@@ -780,7 +792,7 @@ private fun LinkControllerDialog(
                         Text(
                             text = "Limit reached ($maxAllowed/$maxAllowed). Uncheck one to pick another.",
                             style = MaterialTheme.typography.labelSmall,
-                            color = Color.Gray
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
@@ -827,7 +839,7 @@ private fun LinkControllerDialog(
                 } else {
                     Text(
                         text = if (isNewPair) "Pair Controller" else "Save",
-                        color = PairingGreen
+                        color = MaterialTheme.colorScheme.primary
                     )
                 }
             }

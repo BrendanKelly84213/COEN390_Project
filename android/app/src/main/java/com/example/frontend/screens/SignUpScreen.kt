@@ -1,6 +1,5 @@
 package com.example.frontend.screens
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -15,7 +14,6 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.example.frontend.ui.theme.FrontendTheme
-import com.example.frontend.ui.theme.sageGreen
 import kotlinx.coroutines.delay
 
 @Composable
@@ -45,15 +43,18 @@ fun SignUpScreen(
     val emailValid = email.trim().contains("@") &&
             email.trim().substringAfter("@").contains(".")
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(sageGreen)
-            .verticalScroll(rememberScrollState())
-            .padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = MaterialTheme.colorScheme.background
     ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
         Text(
             text = "Monitor",
             style = MaterialTheme.typography.headlineLarge
@@ -318,6 +319,7 @@ fun SignUpScreen(
             enabled = !isLoading
         ) {
             Text("Already have an account? Sign In")
+        }
         }
     }
 }
