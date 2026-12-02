@@ -165,7 +165,13 @@ class DeviceRepository(
             return
         }
 
-        val outletId = "outlet_${column}_${row}"
+        val outletId = try {
+            outletIdForPosition(column, row, powerSource)
+        } catch (e: Exception) {
+            onError(e)
+            return
+        }
+        val legacyOutletId = "outlet_${column}_${row}"
         val gpio = try {
             gpioForOutlet(column, row, powerSource)
         } catch (e: Exception) {
@@ -175,6 +181,12 @@ class DeviceRepository(
 
         val outletReference =
             availableOutletsCollection().document(outletId)
+        val legacyOutletReference =
+            if (legacyOutletId != outletId) {
+                availableOutletsCollection().document(legacyOutletId)
+            } else {
+                null
+            }
 
         val outletData = hashMapOf(
             "outlet_id" to outletId,
@@ -194,8 +206,12 @@ class DeviceRepository(
 
         firestore.runTransaction { transaction ->
             val existingOutlet = transaction.get(outletReference)
+            val legacyOutlet = legacyOutletReference?.let { transaction.get(it) }
 
-            if (existingOutlet.exists()) {
+            if (existingOutlet.exists() ||
+                (legacyOutlet?.exists() == true &&
+                    (legacyOutlet?.getString("powerSource") ?: "WALL") == powerSource)
+            ) {
                 throw IllegalStateException(
                     "This physical outlet position is already registered."
                 )
@@ -260,7 +276,13 @@ class DeviceRepository(
             return
         }
 
-        val outletId = "outlet_${column}_${row}"
+        val outletId = try {
+            outletIdForPosition(column, row, powerSource)
+        } catch (e: Exception) {
+            onError(e)
+            return
+        }
+        val legacyOutletId = "outlet_${column}_${row}"
         val gpio = try {
             gpioForOutlet(column, row, powerSource)
         } catch (e: Exception) {
@@ -270,6 +292,12 @@ class DeviceRepository(
 
         val terrariumReference = terrariumsCollection.document(terrariumId)
         val inventoryReference = availableOutletsCollection().document(outletId)
+        val legacyInventoryReference =
+            if (legacyOutletId != outletId) {
+                availableOutletsCollection().document(legacyOutletId)
+            } else {
+                null
+            }
         val deviceReference = terrariumOutlets(terrariumId).document(outletId)
 
         val inventoryData = hashMapOf(
@@ -315,11 +343,15 @@ class DeviceRepository(
         firestore.runTransaction { transaction ->
             val terrarium = transaction.get(terrariumReference)
             val existingInventory = transaction.get(inventoryReference)
+            val legacyInventory = legacyInventoryReference?.let { transaction.get(it) }
             val existingDevice = transaction.get(deviceReference)
 
             verifyTerrariumOwner(terrarium, uid)
 
-            if (existingInventory.exists()) {
+            if (existingInventory.exists() ||
+                (legacyInventory?.exists() == true &&
+                    (legacyInventory?.getString("powerSource") ?: "WALL") == powerSource)
+            ) {
                 throw IllegalStateException(
                     "This physical outlet position is already registered."
                 )
@@ -1399,5 +1431,19 @@ class DeviceRepository(
             powerOffTime =
                 (document.get("powerOffTime") as? Number)?.toInt() ?: 2000
         )
+    }
+
+    companion object {
+        fun outletIdForPosition(
+            column: Int,
+            row: Int,
+            powerSource: String
+        ): String {
+            return when (powerSource) {
+                "WALL" -> "outlet_wall_${column}_${row}"
+                "LOW_POWER" -> "outlet_low_power_${column}_${row}"
+                else -> throw IllegalArgumentException("Invalid power source.")
+            }
+        }
     }
 }
