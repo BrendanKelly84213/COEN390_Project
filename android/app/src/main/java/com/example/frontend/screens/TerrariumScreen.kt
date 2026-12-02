@@ -9,7 +9,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.SwapHoriz
@@ -31,8 +34,8 @@ import com.example.frontend.components.TerrariumAssignmentDialog
 import com.example.frontend.components.TopBar
 import com.example.frontend.data.AvailableOutlet
 import com.example.frontend.data.AvailableSensor
+import com.example.frontend.data.ControllerCameraState
 import com.example.frontend.data.DeviceRepository
-import com.example.frontend.data.LivestreamConfig
 import com.example.frontend.data.LivestreamRepository
 import com.example.frontend.data.OutletControlMode
 import com.example.frontend.data.SupportedSensorModel
@@ -65,8 +68,10 @@ fun TerrariumScreen(
     var allTerrariums by remember { mutableStateOf<List<Terrarium>>(emptyList()) }
     var terrarium by remember { mutableStateOf<Terrarium?>(null) }
     var terrariumName by remember { mutableStateOf("Loading terrarium...") }
-    var livestreamConfig by remember { mutableStateOf<LivestreamConfig?>(null) }
+    var cameraState by remember { mutableStateOf(ControllerCameraState()) }
+    var showLivestreamDialog by remember { mutableStateOf(false) }
     var isEnablingLivestream by remember { mutableStateOf(false) }
+    var livestreamDialogError by remember { mutableStateOf<String?>(null) }
     var showRemoveLivestreamDialog by remember { mutableStateOf(false) }
     var isRemovingLivestream by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
@@ -89,11 +94,14 @@ fun TerrariumScreen(
     val deviceRepository = remember { DeviceRepository() }
     val livestreamRepository = remember { LivestreamRepository() }
 
-    // All terrarium screens observe the same physical camera assignment.
-    // Only the terrarium that owns the assignment displays the livestream.
-    DisposableEffect(livestreamRepository) {
-        val listener = livestreamRepository.listenToStream(
-            onUpdate = { config -> livestreamConfig = config },
+    val currentTerrarium = allTerrariums.firstOrNull { it.id == terrariumId } ?: terrarium
+    val linkedDeviceId = currentTerrarium?.deviceId.orEmpty()
+
+    // Observe only the paired Raspberry Pi's camera slots (0–2) and server base URL.
+    DisposableEffect(livestreamRepository, linkedDeviceId) {
+        val listener = livestreamRepository.listenToControllerCameras(
+            deviceId = linkedDeviceId,
+            onUpdate = { state -> cameraState = state },
             onError = { exception ->
                 Log.e("TerrariumScreen", "Failed to retrieve camera configuration", exception)
                 errorMessage = exception.message ?: "Unable to retrieve camera configuration."
@@ -277,77 +285,106 @@ fun TerrariumScreen(
             }
 
             item {
+                val assignedCamera = cameraState.assignmentForTerrarium(terrariumId)
+                val liveStreamUrl = cameraState.hlsUrlForTerrarium(terrariumId)
+                val slotsUsedByOthers = cameraState.slots.values.count {
+                    it.terrariumId != terrariumId
+                }
+                val availableSlotCount =
+                    (LivestreamRepository.MAX_CAMERAS_PER_CONTROLLER - slotsUsedByOthers)
+                        .coerceAtLeast(0)
+
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Livestream", style = MaterialTheme.typography.titleMedium)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("Livestream", style = MaterialTheme.typography.titleMedium)
+                        if (assignedCamera != null) {
+                            Text(
+                                text = "Camera ${assignedCamera.slot} • /${assignedCamera.streamPath}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Color(0xFF2E5939),
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
 
                     when {
-                        livestreamConfig?.terrariumId == terrariumId -> {
-                            val assignedStream = livestreamConfig
-                            if (assignedStream != null) {
+                        linkedDeviceId.isBlank() -> {
+                            Text(
+                                "Link this terrarium to a Raspberry Pi controller in Setup to assign one of its cameras.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        assignedCamera != null -> {
+                            if (liveStreamUrl != null) {
                                 LivestreamPlayer(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .aspectRatio(16f / 9f),
-                                    streamUrl = assignedStream.url,
+                                    streamUrl = liveStreamUrl,
                                     onExpandClick = onLivestreamClick
                                 )
-                            }
-
-                            OutlinedButton(
-                                onClick = { showRemoveLivestreamDialog = true },
-                                enabled = !isRemovingLivestream,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text("Disable Livestream")
-                            }
-                        }
-
-                        livestreamConfig == null -> {
-                            Text(
-                                "No camera is assigned to this terrarium. Enable the livestream to retrieve the Raspberry Pi camera URL automatically.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-
-                            Button(
-                                onClick = {
-                                    isEnablingLivestream = true
-                                    errorMessage = null
-                                    livestreamRepository.enableLivestream(
-                                        terrariumId = terrariumId,
-                                        onSuccess = { isEnablingLivestream = false },
-                                        onError = { exception ->
-                                            isEnablingLivestream = false
-                                            errorMessage = exception.message
-                                                ?: "Unable to enable livestream."
-                                        }
-                                    )
-                                },
-                                enabled = !isEnablingLivestream,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = Color(0xFF2E5939)
+                            } else {
+                                Text(
+                                    "Camera ${assignedCamera.slot} (/${assignedCamera.streamPath}) is assigned, waiting for the livestream server URL.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                if (isEnablingLivestream) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(18.dp),
-                                        color = Color.White,
-                                        strokeWidth = 2.dp
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text("Enabling...")
-                                } else {
-                                    Text("Enable Livestream")
+                                OutlinedButton(
+                                    onClick = {
+                                        livestreamDialogError = null
+                                        showLivestreamDialog = true
+                                    },
+                                    enabled = !isEnablingLivestream && !isRemovingLivestream,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("Change Camera")
+                                }
+
+                                OutlinedButton(
+                                    onClick = { showRemoveLivestreamDialog = true },
+                                    enabled = !isRemovingLivestream,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("Disable")
                                 }
                             }
                         }
 
                         else -> {
                             Text(
-                                "The camera is currently assigned to another terrarium. Disable its livestream there before enabling it here.",
+                                if (availableSlotCount > 0) {
+                                    "No camera assigned ($availableSlotCount of ${LivestreamRepository.MAX_CAMERAS_PER_CONTROLLER} controller camera slots available)."
+                                } else {
+                                    "Both camera slots on this controller are currently assigned to other terrariums. Disable one there to reassign it here."
+                                },
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+
+                            Button(
+                                onClick = {
+                                    livestreamDialogError = null
+                                    showLivestreamDialog = true
+                                },
+                                enabled = !isEnablingLivestream && availableSlotCount > 0,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color(0xFF2E5939)
+                                )
+                            ) {
+                                Text("Assign Camera")
+                            }
                         }
                     }
                 }
@@ -896,21 +933,66 @@ fun TerrariumScreen(
             }
         )
     }
+    if (showLivestreamDialog) {
+        val currentAssignment = cameraState.assignmentForTerrarium(terrariumId)
+        ControllerCameraDialog(
+            terrariumId = terrariumId,
+            deviceId = linkedDeviceId,
+            cameraState = cameraState,
+            allTerrariums = allTerrariums,
+            currentSlot = currentAssignment?.slot ?: 0,
+            currentStreamPath = currentAssignment?.streamPath.orEmpty(),
+            isSubmitting = isEnablingLivestream,
+            errorMessage = livestreamDialogError,
+            onDismiss = {
+                showLivestreamDialog = false
+                livestreamDialogError = null
+            },
+            onConfirm = { selectedSlot, customPath ->
+                isEnablingLivestream = true
+                livestreamDialogError = null
+                livestreamRepository.assignCameraToTerrarium(
+                    terrariumId = terrariumId,
+                    slot = selectedSlot,
+                    customStreamPath = customPath,
+                    onSuccess = {
+                        isEnablingLivestream = false
+                        showLivestreamDialog = false
+                        errorMessage = null
+                    },
+                    onError = { exception ->
+                        isEnablingLivestream = false
+                        livestreamDialogError = exception.message
+                            ?: "Unable to assign camera."
+                    }
+                )
+            }
+        )
+    }
+
     if (showRemoveLivestreamDialog) {
+        val currentAssignment = cameraState.assignmentForTerrarium(terrariumId)
         AlertDialog(
             onDismissRequest = {
                 if (!isRemovingLivestream) showRemoveLivestreamDialog = false
             },
-            title = { Text("Remove Livestream") },
+            title = { Text("Disable Livestream") },
             text = {
-                Text("Remove the camera assignment from this terrarium? The camera will then be available to another terrarium.")
+                Text(
+                    if (currentAssignment != null) {
+                        "Unassign Camera ${currentAssignment.slot} (/${currentAssignment.streamPath}) from this terrarium? " +
+                                "That camera slot will become available for another terrarium on this controller."
+                    } else {
+                        "Remove the livestream assignment from this terrarium?"
+                    }
+                )
             },
             confirmButton = {
                 TextButton(
                     enabled = !isRemovingLivestream,
                     onClick = {
                         isRemovingLivestream = true
-                        livestreamRepository.removeStream(
+                        livestreamRepository.removeCameraFromTerrarium(
                             terrariumId = terrariumId,
                             onSuccess = {
                                 isRemovingLivestream = false
@@ -929,7 +1011,7 @@ fun TerrariumScreen(
                     if (isRemovingLivestream) {
                         CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                     } else {
-                        Text("Remove", color = MaterialTheme.colorScheme.error)
+                        Text("Disable", color = MaterialTheme.colorScheme.error)
                     }
                 }
             },
@@ -1667,4 +1749,299 @@ private fun DeviceStatusCard(
             }
         }
     }
+}
+
+@Composable
+private fun ControllerCameraDialog(
+    terrariumId: String,
+    deviceId: String,
+    cameraState: ControllerCameraState,
+    allTerrariums: List<Terrarium>,
+    currentSlot: Int,
+    currentStreamPath: String,
+    isSubmitting: Boolean,
+    errorMessage: String?,
+    onDismiss: () -> Unit,
+    onConfirm: (slot: Int, streamPath: String) -> Unit
+) {
+    val firstAvailableSlot = (1..LivestreamRepository.MAX_CAMERAS_PER_CONTROLLER)
+        .firstOrNull { slot ->
+            val existing = cameraState.slots[slot]
+            existing == null || existing.terrariumId == terrariumId
+        } ?: 1
+
+    var selectedSlot by remember(currentSlot, deviceId) {
+        mutableIntStateOf(
+            if (currentSlot in 1..LivestreamRepository.MAX_CAMERAS_PER_CONTROLLER) {
+                currentSlot
+            } else {
+                firstAvailableSlot
+            }
+        )
+    }
+    var streamPathInput by remember(currentSlot, currentStreamPath, deviceId) {
+        mutableStateOf(
+            currentStreamPath.ifBlank {
+                LivestreamRepository.defaultStreamPath(deviceId, selectedSlot)
+            }
+        )
+    }
+    var hasManualPathEdit by remember(currentSlot, currentStreamPath, deviceId) {
+        mutableStateOf(
+            currentStreamPath.isNotBlank() &&
+                currentStreamPath != LivestreamRepository.defaultStreamPath(deviceId, selectedSlot)
+        )
+    }
+    var validationError by remember { mutableStateOf<String?>(null) }
+
+    val normalizedPath = LivestreamRepository.normalizeStreamPath(streamPathInput)
+    val isPathValid = LivestreamRepository.isValidStreamPath(normalizedPath)
+    val selectedSlotAssignment = cameraState.slots[selectedSlot]
+    val selectedSlotUsedByOther =
+        selectedSlotAssignment != null && selectedSlotAssignment.terrariumId != terrariumId
+    val otherSlotWithSamePath = cameraState.slots.values.firstOrNull {
+        it.slot != selectedSlot &&
+            it.terrariumId != terrariumId &&
+            it.streamPath.equals(normalizedPath, ignoreCase = true)
+    }
+    val previewHlsUrl = if (isPathValid && cameraState.baseUrl.isNotBlank()) {
+        LivestreamRepository.buildHlsUrl(cameraState.baseUrl, normalizedPath)
+    } else {
+        ""
+    }
+
+    AlertDialog(
+        onDismissRequest = {
+            if (!isSubmitting) onDismiss()
+        },
+        title = {
+            Text(
+                text = if (currentSlot > 0) "Change Camera Feed" else "Assign Camera Feed",
+                color = Color(0xFF2E5939),
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "Each Raspberry Pi controller supports up to ${LivestreamRepository.MAX_CAMERAS_PER_CONTROLLER} camera feeds. Pick a slot and confirm its MediaMTX stream path.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                for (slot in 1..LivestreamRepository.MAX_CAMERAS_PER_CONTROLLER) {
+                    val slotAssignment = cameraState.slots[slot]
+                    val usedByOther =
+                        slotAssignment != null && slotAssignment.terrariumId != terrariumId
+                    val otherTerrariumName = if (usedByOther) {
+                        allTerrariums.firstOrNull { it.id == slotAssignment.terrariumId }?.name
+                            ?: "another terrarium"
+                    } else {
+                        null
+                    }
+                    val isSelected = selectedSlot == slot
+                    val defaultPathForSlot = LivestreamRepository.defaultStreamPath(deviceId, slot)
+
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = when {
+                            usedByOther -> Color(0xFFF0F0F0)
+                            isSelected -> Color(0xFFE7F0E8)
+                            else -> Color(0xFFF5F7F4)
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(
+                                width = if (isSelected) 1.5.dp else 1.dp,
+                                color = when {
+                                    usedByOther -> Color(0xFFD6D6D6)
+                                    isSelected -> Color(0xFF2E5939)
+                                    else -> Color(0xFFD5DED6)
+                                },
+                                shape = RoundedCornerShape(12.dp)
+                            )
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(enabled = !isSubmitting && !usedByOther) {
+                                selectedSlot = slot
+                                validationError = null
+                                if (!hasManualPathEdit) {
+                                    streamPathInput = defaultPathForSlot
+                                }
+                            }
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = isSelected,
+                                enabled = !isSubmitting && !usedByOther,
+                                onClick = {
+                                    selectedSlot = slot
+                                    validationError = null
+                                    if (!hasManualPathEdit) {
+                                        streamPathInput = defaultPathForSlot
+                                    }
+                                },
+                                colors = RadioButtonDefaults.colors(
+                                    selectedColor = Color(0xFF2E5939)
+                                )
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Camera $slot",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (usedByOther) Color.Gray else Color(0xFF1F2A22)
+                                )
+                                Text(
+                                    text = when {
+                                        usedByOther -> "In use by $otherTerrariumName (/${slotAssignment?.streamPath})"
+                                        slotAssignment?.terrariumId == terrariumId ->
+                                            "Currently assigned (/${slotAssignment.streamPath})"
+                                        else -> "Available • default: /$defaultPathForSlot"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (usedByOther) Color.Gray else Color.DarkGray
+                                )
+                            }
+                        }
+                    }
+                }
+
+                OutlinedTextField(
+                    value = streamPathInput,
+                    onValueChange = { newValue ->
+                        streamPathInput = newValue
+                        hasManualPathEdit = true
+                        validationError = null
+                    },
+                    label = { Text("MediaMTX Stream Path") },
+                    prefix = { Text("/") },
+                    singleLine = true,
+                    enabled = !isSubmitting,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val defaultForSelected =
+                        LivestreamRepository.defaultStreamPath(deviceId, selectedSlot)
+                    TextButton(
+                        enabled = !isSubmitting,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                        onClick = {
+                            streamPathInput = defaultForSelected
+                            hasManualPathEdit = false
+                            validationError = null
+                        }
+                    ) {
+                        Text("Use controller default", color = Color(0xFF2E5939))
+                    }
+                    TextButton(
+                        enabled = !isSubmitting,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                        onClick = {
+                            streamPathInput = "cam"
+                            hasManualPathEdit = true
+                            validationError = null
+                        }
+                    ) {
+                        Text("Use /cam", color = Color(0xFF2E5939))
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = Color(0xFFF5F7F4),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = "Resolved HLS URL",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color(0xFF2E5939),
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = when {
+                                previewHlsUrl.isNotBlank() -> previewHlsUrl
+                                cameraState.baseUrl.isBlank() ->
+                                    "Waiting for DigitalOcean tunnel URL in settings/livestream..."
+                                else -> "Enter a valid stream path (letters, numbers, -, _)."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color.DarkGray
+                        )
+                    }
+                }
+
+                val inlineError = validationError
+                    ?: errorMessage
+                    ?: when {
+                        selectedSlotUsedByOther ->
+                            "Camera $selectedSlot is already assigned to another terrarium."
+                        otherSlotWithSamePath != null ->
+                            "Path '/$normalizedPath' is already used by Camera ${otherSlotWithSamePath.slot} on this controller."
+                        else -> null
+                    }
+
+                if (!inlineError.isNullOrBlank()) {
+                    Text(
+                        text = inlineError,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = !isSubmitting &&
+                    !selectedSlotUsedByOther &&
+                    otherSlotWithSamePath == null &&
+                    isPathValid,
+                onClick = {
+                    if (!isPathValid) {
+                        validationError =
+                            "Use 1–64 characters: letters, numbers, hyphens, or underscores."
+                    } else {
+                        onConfirm(selectedSlot, normalizedPath)
+                    }
+                }
+            ) {
+                if (isSubmitting) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp
+                    )
+                } else {
+                    Text(
+                        text = if (currentSlot > 0) "Save Camera" else "Assign",
+                        color = Color(0xFF2E5939)
+                    )
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(
+                enabled = !isSubmitting,
+                onClick = onDismiss
+            ) {
+                Text("Cancel")
+            }
+        }
+    )
 }

@@ -22,7 +22,8 @@ fun LoginScreen(
     isLoading: Boolean = false,
     errorMessage: String? = null,
     onClearError: () -> Unit = {},
-    onSignUpClick: () -> Unit
+    onSignUpClick: () -> Unit,
+    onForgotPasswordClick: () -> Unit = {}
 ) {
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -183,9 +184,7 @@ fun LoginScreen(
         Spacer(modifier = Modifier.height(16.dp))
 
         TextButton(
-            onClick = {
-                // Password recovery can be connected later.
-            },
+            onClick = onForgotPasswordClick,
             enabled = !isLoading
         ) {
             Text("Forgot Password?")

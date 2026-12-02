@@ -13,7 +13,9 @@ data class Terrarium(
     val id: String,
     val name: String,
     val userId: String = "",
-    val deviceId: String = ""
+    val deviceId: String = "",
+    val livestreamPath: String = "",
+    val livestreamCameraSlot: Int = 0
 )
 
 class TerrariumRepository(
@@ -102,7 +104,12 @@ class TerrariumRepository(
                             userId = ownerId,
                             deviceId = (document.getString("device_id")
                                 ?: document.getString("deviceId")
-                                ?: "").trim().lowercase()
+                                ?: "").trim().lowercase(),
+                            livestreamPath = LivestreamRepository.normalizeStreamPath(
+                                document.getString("livestream_path").orEmpty()
+                            ),
+                            livestreamCameraSlot =
+                                (document.get("livestream_camera_slot") as? Number)?.toInt() ?: 0
                         )
                     }
 
@@ -145,7 +152,12 @@ class TerrariumRepository(
                             userId = ownerId,
                             deviceId = (document.getString("device_id")
                                 ?: document.getString("deviceId")
-                                ?: "").trim().lowercase()
+                                ?: "").trim().lowercase(),
+                            livestreamPath = LivestreamRepository.normalizeStreamPath(
+                                document.getString("livestream_path").orEmpty()
+                            ),
+                            livestreamCameraSlot =
+                                (document.get("livestream_camera_slot") as? Number)?.toInt() ?: 0
                         )
                     )
                 }
@@ -311,12 +323,21 @@ class TerrariumRepository(
                     return@continueWithTask Tasks.forResult(null)
                 }
 
-                deviceRef.update(
-                    mapOf(
-                        "terrarium_ids" to FieldValue.arrayRemove(terrariumId),
-                        "updated_at" to FieldValue.serverTimestamp()
-                    )
+                val updates = mutableMapOf<String, Any>(
+                    "terrarium_ids" to FieldValue.arrayRemove(terrariumId),
+                    "updated_at" to FieldValue.serverTimestamp()
                 )
+
+                val rawCameras = snapshot.get("camera_assignments") as? Map<*, *>
+                rawCameras?.forEach { (slotKey, entry) ->
+                    val slotName = slotKey as? String ?: return@forEach
+                    val entryMap = entry as? Map<*, *> ?: return@forEach
+                    if (entryMap["terrariumId"] == terrariumId) {
+                        updates["camera_assignments.$slotName"] = FieldValue.delete()
+                    }
+                }
+
+                deviceRef.update(updates)
             }
     }
 
