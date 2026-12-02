@@ -2,7 +2,6 @@ package com.example.frontend.screens
 
 import android.util.Log
 import android.widget.NumberPicker
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -17,13 +16,17 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.example.frontend.components.AddPhysicalDeviceDialog
+import com.example.frontend.components.AddSensorDialog
 import com.example.frontend.components.LivestreamPlayer
 import com.example.frontend.components.TopBar
 import com.example.frontend.data.AvailableOutlet
 import com.example.frontend.data.AvailableSensor
 import com.example.frontend.data.DeviceRepository
-import com.example.frontend.data.LivestreamRepository
 import com.example.frontend.data.LivestreamConfig
+import com.example.frontend.data.LivestreamRepository
+import com.example.frontend.data.SupportedSensorModel
+import com.example.frontend.data.Terrarium
 import com.example.frontend.data.TerrariumDevice
 import com.example.frontend.data.SensorReading
 import com.example.frontend.data.SensorRepository
@@ -43,8 +46,13 @@ fun TerrariumScreen(
 ) {
     var sensors by remember { mutableStateOf<List<SensorReading>>(emptyList()) }
     var availableSensors by remember { mutableStateOf<List<AvailableSensor>>(emptyList()) }
+    var supportedSensorModels by remember {
+        mutableStateOf<List<SupportedSensorModel>>(emptyList())
+    }
+    var isLoadingSupportedSensors by remember { mutableStateOf(true) }
     var assignedDevices by remember { mutableStateOf<List<TerrariumDevice>>(emptyList()) }
     var availableOutlets by remember { mutableStateOf<List<AvailableOutlet>>(emptyList()) }
+    var terrarium by remember { mutableStateOf<Terrarium?>(null) }
     var terrariumName by remember { mutableStateOf("Loading terrarium...") }
     var livestreamConfig by remember { mutableStateOf<LivestreamConfig?>(null) }
     var isEnablingLivestream by remember { mutableStateOf(false) }
@@ -53,12 +61,12 @@ fun TerrariumScreen(
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
     var showAddSensorDialog by remember { mutableStateOf(false) }
-    var selectedSensorId by remember { mutableStateOf("") }
-    var isAssigningSensor by remember { mutableStateOf(false) }
+    var isAddingSensor by remember { mutableStateOf(false) }
+    var addSensorError by remember { mutableStateOf<String?>(null) }
 
     var showAddDeviceDialog by remember { mutableStateOf(false) }
-    var selectedOutletId by remember { mutableStateOf("") }
-    var isAssigningDevice by remember { mutableStateOf(false) }
+    var isAddingDevice by remember { mutableStateOf(false) }
+    var addDeviceError by remember { mutableStateOf<String?>(null) }
 
     val sensorRepository = remember { SensorRepository.create() }
     val terrariumRepository = remember { TerrariumRepository() }
@@ -81,7 +89,10 @@ fun TerrariumScreen(
     LaunchedEffect(terrariumId) {
         terrariumRepository.getTerrarium(
             terrariumId = terrariumId,
-            onSuccess = { terrarium -> terrariumName = terrarium.name },
+            onSuccess = { loaded ->
+                terrarium = loaded
+                terrariumName = loaded.name
+            },
             onError = { exception ->
                 terrariumName = "Terrarium"
                 errorMessage = exception.message
@@ -114,6 +125,23 @@ fun TerrariumScreen(
                 errorMessage = exception.message ?: "Unable to retrieve available sensors."
             }
         )
+        onDispose { listener?.remove() }
+    }
+
+    DisposableEffect(sensorRepository) {
+        val listener = sensorRepository?.listenToSupportedSensors(
+            onUpdate = { models ->
+                supportedSensorModels = models
+                isLoadingSupportedSensors = false
+            },
+            onError = { exception ->
+                isLoadingSupportedSensors = false
+                Log.w("TerrariumScreen", "Unable to load supported_sensors", exception)
+            }
+        )
+        if (sensorRepository == null) {
+            isLoadingSupportedSensors = false
+        }
         onDispose { listener?.remove() }
     }
 
@@ -154,6 +182,16 @@ fun TerrariumScreen(
     val unassignedOutlets =
         availableOutlets.filter { it.switchable && it.assignedTerrariumId.isBlank() }
 
+    val wallOutletsCount =
+        availableOutlets.count { it.switchable && it.powerSource == "WALL" }
+    val lowPowerOutletsCount =
+        availableOutlets.count { it.switchable && it.powerSource == "LOW_POWER" }
+    val hasOpenOutletSlot = wallOutletsCount < 4 || lowPowerOutletsCount < 4
+    val canAddDevice = (hasOpenOutletSlot || unassignedOutlets.isNotEmpty()) && !isAddingDevice
+
+    val hasOpenSensorSlot = availableSensors.size < 16
+    val canAddSensor = (hasOpenSensorSlot || unassignedSensors.isNotEmpty()) && !isAddingSensor
+
     Scaffold(
         containerColor = sageGreen,
         topBar = {
@@ -177,6 +215,39 @@ fun TerrariumScreen(
                     text = terrariumName,
                     style = MaterialTheme.typography.headlineMedium
                 )
+            }
+
+            if (terrarium != null && terrarium?.deviceId.isNullOrBlank()) {
+                item {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(
+                            containerColor = Color(0xFFFFF8E1)
+                        )
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                "No Controller Linked",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = Color(0xFF7A5600)
+                            )
+                            Text(
+                                "Link this terrarium to a Raspberry Pi controller in Setup so your sensors and devices can communicate with it.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color(0xFF5D4600)
+                            )
+                            TextButton(
+                                onClick = onAddSensorClick,
+                                contentPadding = PaddingValues(0.dp)
+                            ) {
+                                Text("Go to Setup →", color = Color(0xFF2E5939))
+                            }
+                        }
+                    }
+                }
             }
 
             item {
@@ -321,15 +392,15 @@ fun TerrariumScreen(
                     Text("Devices", style = MaterialTheme.typography.titleLarge)
                     Button(
                         onClick = {
-                            selectedOutletId = ""
+                            addDeviceError = null
                             showAddDeviceDialog = true
                         },
-                        enabled = unassignedOutlets.isNotEmpty() && !isAssigningDevice,
+                        enabled = canAddDevice,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = Color(0xFF2E5939)
                         )
                     ) {
-                        Text("Add Device")
+                        Text("＋ Add Device")
                     }
                 }
             }
@@ -337,10 +408,10 @@ fun TerrariumScreen(
             if (devicesWithStates.isEmpty()) {
                 item {
                     Text(
-                        if (unassignedOutlets.isEmpty()) {
-                            "No devices are assigned to this terrarium, and no available outlets were found."
+                        if (!canAddDevice) {
+                            "No devices are assigned to this terrarium, and all physical outlet ports are currently in use."
                         } else {
-                            "No devices assigned yet. Select Add Device to assign an outlet."
+                            "No devices added yet. Tap Add Device to wire and configure an actuator for this terrarium."
                         },
                         style = MaterialTheme.typography.bodyMedium
                     )
@@ -408,33 +479,46 @@ fun TerrariumScreen(
                 )
 
                 if (showRemoveConfirmation) {
+                    val isCurrentlyOn = device.actualState || device.desiredState
                     AlertDialog(
                         onDismissRequest = {
                             if (!isRemoving) showRemoveConfirmation = false
                         },
                         title = { Text("Remove Device") },
                         text = {
-                            Text(
-                                "Remove ${device.name.ifBlank { device.id }} from this terrarium? " +
-                                        "The physical device will remain registered and can be assigned again."
-                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    "Remove \"${device.name.ifBlank { device.id }}\" from this terrarium? " +
+                                            "This will also free its physical port so another device can use it."
+                                )
+                                if (isCurrentlyOn) {
+                                    Text(
+                                        "Turn this device OFF before removing it.",
+                                        color = MaterialTheme.colorScheme.error,
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
+                                }
+                            }
                         },
                         confirmButton = {
                             TextButton(
-                                enabled = !isRemoving,
+                                enabled = !isRemoving && !isCurrentlyOn,
                                 onClick = {
                                     isRemoving = true
-                                    deviceRepository.unassignOutlet(
-                                        terrariumId = terrariumId,
+                                    deviceRepository.deletePhysicalOutlet(
                                         outletId = device.id,
+                                        onSuccess = {
+                                            isRemoving = false
+                                            showRemoveConfirmation = false
+                                            errorMessage = null
+                                        },
                                         onError = { exception ->
                                             isRemoving = false
+                                            showRemoveConfirmation = false
                                             errorMessage = exception.message
                                                 ?: "Unable to remove device from terrarium."
                                         }
                                     )
-                                    showRemoveConfirmation = false
-                                    isRemoving = false
                                 }
                             ) {
                                 if (isRemoving) {
@@ -468,15 +552,15 @@ fun TerrariumScreen(
                     Text("Sensors", style = MaterialTheme.typography.titleLarge)
                     Button(
                         onClick = {
-                            selectedSensorId = ""
+                            addSensorError = null
                             showAddSensorDialog = true
                         },
                         colors = ButtonDefaults.buttonColors(
                             containerColor = Color(0xFF2E5939)
                         ),
-                        enabled = unassignedSensors.isNotEmpty()
+                        enabled = canAddSensor
                     ) {
-                        Text("Add Sensor")
+                        Text("＋ Add Sensor")
                     }
                 }
             }
@@ -492,7 +576,13 @@ fun TerrariumScreen(
 
             if (sensors.isEmpty() && errorMessage == null) {
                 item {
-                    Text("No sensors found for this terrarium.")
+                    Text(
+                        if (!canAddSensor) {
+                            "No sensors are assigned to this terrarium, and all physical sensor ports are currently in use."
+                        } else {
+                            "No sensors added yet. Tap Add Sensor to wire and register a sensor for this terrarium."
+                        }
+                    )
                 }
             }
 
@@ -565,8 +655,8 @@ fun TerrariumScreen(
                         title = { Text("Remove Sensor") },
                         text = {
                             Text(
-                                "Are you sure you want to remove " +
-                                        "${sensor.displayName.ifBlank { sensor.id }}?"
+                                "Remove \"${sensor.displayName.ifBlank { sensor.id }}\" from this terrarium? " +
+                                        "This will also free its physical port so another sensor can use it."
                             )
                         },
                         confirmButton = {
@@ -575,21 +665,23 @@ fun TerrariumScreen(
                                 onClick = {
                                     isRemoving = true
                                     if (sensorRepository != null) {
-                                        sensorRepository.deleteSensor(
-                                            terrariumId = terrariumId,
+                                        sensorRepository.deletePhysicalSensor(
                                             sensorId = sensor.id,
                                             onSuccess = {
                                                 isRemoving = false
                                                 showRemoveConfirmation = false
+                                                errorMessage = null
                                             },
                                             onError = { exception ->
                                                 isRemoving = false
+                                                showRemoveConfirmation = false
                                                 errorMessage = exception.message
                                                     ?: "Failed to remove sensor."
                                             }
                                         )
                                     } else {
                                         isRemoving = false
+                                        showRemoveConfirmation = false
                                         errorMessage = "Unable to connect to Firestore."
                                     }
                                 }
@@ -619,210 +711,125 @@ fun TerrariumScreen(
     }
 
     if (showAddSensorDialog) {
-        AlertDialog(
-            onDismissRequest = {
-                if (!isAssigningSensor) showAddSensorDialog = false
+        AddSensorDialog(
+            registeredSensors = availableSensors,
+            supportedSensors = supportedSensorModels,
+            unassignedSensors = unassignedSensors,
+            isLoadingModels = isLoadingSupportedSensors,
+            isSubmitting = isAddingSensor,
+            errorMessage = addSensorError,
+            title = "Add Sensor to $terrariumName",
+            confirmLabel = "Add Sensor",
+            onDismiss = {
+                showAddSensorDialog = false
+                addSensorError = null
             },
-            title = { Text("Add Sensor") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Select an available sensor to assign to this terrarium.")
-                    if (unassignedSensors.isEmpty()) {
-                        Text("There are no available sensors.")
-                    } else {
-                        unassignedSensors.forEach { sensor ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { selectedSensorId = sensor.id }
-                                    .padding(vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                RadioButton(
-                                    selected = selectedSensorId == sensor.id,
-                                    onClick = { selectedSensorId = sensor.id }
-                                )
-                                Column {
-                                    Text(
-                                        sensor.displayName.ifBlank { sensor.id },
-                                        style = MaterialTheme.typography.bodyMedium
-                                    )
-                                    Text(
-                                        "${sensor.model} | ${sensor.id}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
+            onAddNew = { model, displayName, column, row, i2cAddress, sensorType ->
+                if (sensorRepository == null) {
+                    addSensorError = "Sensor repository is unavailable."
+                } else {
+                    isAddingSensor = true
+                    addSensorError = null
+                    sensorRepository.addAndAssignSensor(
+                        terrariumId = terrariumId,
+                        model = model,
+                        displayName = displayName,
+                        column = column,
+                        row = row,
+                        i2cAddress = i2cAddress,
+                        sensorType = sensorType,
+                        onSuccess = {
+                            isAddingSensor = false
+                            showAddSensorDialog = false
+                            errorMessage = null
+                        },
+                        onError = { exception ->
+                            isAddingSensor = false
+                            addSensorError = exception.message
+                                ?: "Unable to add sensor."
                         }
-                    }
+                    )
                 }
             },
-            confirmButton = {
-                TextButton(
-                    enabled = selectedSensorId.isNotBlank() &&
-                            !isAssigningSensor && sensorRepository != null,
-                    onClick = {
-                        isAssigningSensor = true
-                        sensorRepository?.assignSensorToTerrarium(
-                            terrariumId = terrariumId,
-                            sensorId = selectedSensorId,
-                            onSuccess = {
-                                isAssigningSensor = false
-                                showAddSensorDialog = false
-                                selectedSensorId = ""
-                            },
-                            onError = { exception ->
-                                isAssigningSensor = false
-                                errorMessage = exception.message
-                                    ?: "Failed to assign sensor."
-                            }
-                        )
-                    }
-                ) {
-                    if (isAssigningSensor) {
-                        CircularProgressIndicator(
-                            Modifier.size(18.dp),
-                            strokeWidth = 2.dp
-                        )
-                    } else {
-                        Text("Assign")
-                    }
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    enabled = !isAssigningSensor,
-                    onClick = { showAddSensorDialog = false }
-                ) {
-                    Text("Cancel")
+            onAssignExisting = { sensor ->
+                if (sensorRepository == null) {
+                    addSensorError = "Sensor repository is unavailable."
+                } else {
+                    isAddingSensor = true
+                    addSensorError = null
+                    sensorRepository.assignSensorToTerrarium(
+                        terrariumId = terrariumId,
+                        sensorId = sensor.id,
+                        onSuccess = {
+                            isAddingSensor = false
+                            showAddSensorDialog = false
+                            errorMessage = null
+                        },
+                        onError = { exception ->
+                            isAddingSensor = false
+                            addSensorError = exception.message
+                                ?: "Failed to assign sensor."
+                        }
+                    )
                 }
             }
         )
     }
 
     if (showAddDeviceDialog) {
-        var outletMenuExpanded by remember { mutableStateOf(false) }
-        val selectedOutlet = unassignedOutlets.firstOrNull { it.id == selectedOutletId }
-
-        AlertDialog(
-            onDismissRequest = {
-                if (!isAssigningDevice) showAddDeviceDialog = false
+        AddPhysicalDeviceDialog(
+            registeredOutlets = availableOutlets,
+            unassignedOutlets = unassignedOutlets,
+            isSubmitting = isAddingDevice,
+            errorMessage = addDeviceError,
+            title = "Add Device to $terrariumName",
+            confirmLabel = "Add Device",
+            onDismiss = {
+                showAddDeviceDialog = false
+                addDeviceError = null
             },
-            title = { Text("Add Device") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Select a registered physical device to assign to this terrarium.")
-                    if (unassignedOutlets.isEmpty()) {
-                        Text("No unassigned devices are available. Register a device in Setup first.")
-                    } else {
-                        Box {
-                            OutlinedButton(
-                                onClick = { outletMenuExpanded = true },
-                                modifier = Modifier.fillMaxWidth(),
-                                enabled = !isAssigningDevice
-                            ) {
-                                Text(
-                                    selectedOutlet?.name?.ifBlank { selectedOutlet.id }
-                                        ?: "Select device"
-                                )
-                            }
-                            DropdownMenu(
-                                expanded = outletMenuExpanded,
-                                onDismissRequest = { outletMenuExpanded = false }
-                            ) {
-                                unassignedOutlets.forEach { outlet ->
-                                    DropdownMenuItem(
-                                        text = {
-                                            Column {
-                                                Text(outlet.name.ifBlank { outlet.id })
-                                                Text(
-                                                    outlet.type.ifBlank {
-                                                        "Device type not specified"
-                                                    },
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
-                                            }
-                                        },
-                                        onClick = {
-                                            selectedOutletId = outlet.id
-                                            outletMenuExpanded = false
-                                        }
-                                    )
-                                }
-                            }
-                        }
-                        selectedOutlet?.let { outlet ->
-                            Card(
-                                colors = CardDefaults.cardColors(
-                                    containerColor = Color(0xFFF5F7F4)
-                                ),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Column(
-                                    Modifier.padding(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Text(
-                                        "Selected Device",
-                                        style = MaterialTheme.typography.titleSmall
-                                    )
-                                    Text("Name: ${outlet.name}")
-                                    Text("Type: ${outlet.type.ifBlank { "Not specified" }}")
-                                    Text("Physical ID: ${outlet.id}")
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = selectedOutlet != null && !isAssigningDevice,
-                    onClick = {
-                        val outlet = selectedOutlet ?: return@TextButton
-                        isAssigningDevice = true
-                        deviceRepository.assignOutlet(
-                            outletId = outlet.id,
-                            name = outlet.name,
-                            terrariumId = terrariumId,
-                            type = outlet.type,
-                            controlModeAuto = false,
-                            onSuccess = {
-                                isAssigningDevice = false
-                                showAddDeviceDialog = false
-                                selectedOutletId = ""
-                                errorMessage = null
-                            },
-                            onError = { exception ->
-                                isAssigningDevice = false
-                                errorMessage = exception.message
-                                    ?: "Unable to assign device."
-                            }
-                        )
-                    }
-                ) {
-                    if (isAssigningDevice) {
-                        CircularProgressIndicator(
-                            Modifier.size(18.dp),
-                            strokeWidth = 2.dp
-                        )
-                    } else {
-                        Text("Assign")
-                    }
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    enabled = !isAssigningDevice,
-                    onClick = {
+            onAddNew = { name, type, powerSource, column, row ->
+                isAddingDevice = true
+                addDeviceError = null
+                deviceRepository.addAndAssignOutlet(
+                    terrariumId = terrariumId,
+                    name = name,
+                    type = type,
+                    column = column,
+                    row = row,
+                    powerSource = powerSource,
+                    onSuccess = {
+                        isAddingDevice = false
                         showAddDeviceDialog = false
-                        selectedOutletId = ""
+                        errorMessage = null
+                    },
+                    onError = { exception ->
+                        isAddingDevice = false
+                        addDeviceError = exception.message
+                            ?: "Unable to add device."
                     }
-                ) {
-                    Text("Cancel")
-                }
+                )
+            },
+            onAssignExisting = { outlet ->
+                isAddingDevice = true
+                addDeviceError = null
+                deviceRepository.assignOutlet(
+                    outletId = outlet.id,
+                    name = outlet.name,
+                    terrariumId = terrariumId,
+                    type = outlet.type,
+                    controlModeAuto = false,
+                    onSuccess = {
+                        isAddingDevice = false
+                        showAddDeviceDialog = false
+                        errorMessage = null
+                    },
+                    onError = { exception ->
+                        isAddingDevice = false
+                        addDeviceError = exception.message
+                            ?: "Unable to assign device."
+                    }
+                )
             }
         )
     }
@@ -1282,6 +1289,9 @@ private fun DeviceStatusCard(
                 HorizontalDivider()
                 Text("Device Specifications", style = MaterialTheme.typography.titleSmall)
                 Text("Outlet ID: ${device.id}", style = MaterialTheme.typography.bodySmall)
+                if (device.gpio >= 0) {
+                    Text("GPIO Pin: ${device.gpio}", style = MaterialTheme.typography.bodySmall)
+                }
                 Text(
                     "Actual state: ${if (device.actualState) "ON" else "OFF"}",
                     style = MaterialTheme.typography.bodySmall

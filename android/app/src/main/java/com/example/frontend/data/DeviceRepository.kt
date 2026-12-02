@@ -205,6 +205,137 @@ class DeviceRepository(
     }
 
     // ---------------------------------------------------------
+    // REGISTER AND ASSIGN A PHYSICAL DEVICE TO A TERRARIUM
+    // Atomically creates both the physical outlet inventory
+    // entry and the terrarium outlet configuration.
+    // ---------------------------------------------------------
+
+    fun addAndAssignOutlet(
+        terrariumId: String,
+        name: String,
+        type: String,
+        column: Int,
+        row: Int,
+        powerSource: String = "WALL",
+        onSuccess: () -> Unit = {},
+        onError: (Exception) -> Unit = {}
+    ) {
+        if (terrariumId.isBlank()) {
+            onError(IllegalArgumentException("Invalid terrarium ID."))
+            return
+        }
+
+        val uid = try {
+            currentUserId()
+        } catch (e: Exception) {
+            onError(e)
+            return
+        }
+
+        val trimmedName = name.trim()
+        if (trimmedName.isBlank()) {
+            onError(IllegalArgumentException("Enter a device name."))
+            return
+        }
+
+        if (type !in listOf("Heat", "Light", "Humidity")) {
+            onError(IllegalArgumentException("Select a valid device type."))
+            return
+        }
+
+        val validPosition = when (powerSource) {
+            "WALL" -> column in 1..2 && row in 0..1
+            "LOW_POWER" -> column in 1..4 && row == 0
+            else -> false
+        }
+
+        if (!validPosition) {
+            onError(IllegalArgumentException("Invalid physical outlet position."))
+            return
+        }
+
+        val outletId = "outlet_${column}_${row}"
+        val gpio = try {
+            gpioForOutlet(column, row, powerSource)
+        } catch (e: Exception) {
+            onError(e)
+            return
+        }
+
+        val terrariumReference = terrariumsCollection.document(terrariumId)
+        val inventoryReference = availableOutletsCollection().document(outletId)
+        val deviceReference = terrariumOutlets(terrariumId).document(outletId)
+
+        val inventoryData = hashMapOf(
+            "outlet_id" to outletId,
+            "name" to trimmedName,
+            "type" to type,
+            "switchable" to true,
+            "physical_column" to column,
+            "physical_row" to row,
+            "gpio" to gpio,
+            "powerSource" to powerSource,
+            "assigned_terrarium_id" to terrariumId,
+            "actualState" to false,
+            "desiredState" to false,
+            "userId" to uid,
+            "created_at" to FieldValue.serverTimestamp(),
+            "updated_at" to FieldValue.serverTimestamp()
+        )
+
+        val deviceData = mutableMapOf<String, Any>(
+            "outlet_id" to outletId,
+            "name" to trimmedName,
+            "terrariumId" to terrariumId,
+            "type" to type,
+            "gpio" to gpio,
+            "switchable" to true,
+            "controlModeAuto" to false,
+            "sensorId" to "",
+            "desiredState" to false,
+            "actualState" to false,
+            "userId" to uid,
+            "updated_at" to FieldValue.serverTimestamp()
+        )
+
+        if (type.equals("Light", ignoreCase = true)) {
+            deviceData["powerOnTime"] = 800
+            deviceData["powerOffTime"] = 2000
+        } else {
+            deviceData["sensorThresholdLow"] = 0.0
+            deviceData["sensorThresholdHigh"] = 0.0
+        }
+
+        firestore.runTransaction { transaction ->
+            val terrarium = transaction.get(terrariumReference)
+            val existingInventory = transaction.get(inventoryReference)
+            val existingDevice = transaction.get(deviceReference)
+
+            verifyTerrariumOwner(terrarium, uid)
+
+            if (existingInventory.exists()) {
+                throw IllegalStateException(
+                    "This physical outlet position is already registered."
+                )
+            }
+
+            if (existingDevice.exists()) {
+                throw IllegalStateException(
+                    "This device is already configured for this terrarium."
+                )
+            }
+
+            transaction.set(inventoryReference, inventoryData)
+            transaction.set(deviceReference, deviceData)
+            outletId
+        }.addOnSuccessListener {
+            onSuccess()
+        }.addOnFailureListener { exception ->
+            onError(exception)
+        }
+    }
+
+    // ---------------------------------------------------------
     // LISTEN TO THIS USER'S PHYSICAL OUTLET INVENTORY
     // ---------------------------------------------------------
 

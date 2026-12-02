@@ -1,0 +1,1103 @@
+package com.example.frontend.components
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import com.example.frontend.data.AvailableOutlet
+import com.example.frontend.data.AvailableSensor
+import com.example.frontend.data.SupportedSensorModel
+import kotlinx.coroutines.delay
+
+private val HardwareGreen = Color(0xFF2E5939)
+private val HardwareCardColor = Color(0xFFF5F7F4)
+private const val MAX_NAME_LENGTH = 30
+
+private fun firstOpenOutletPosition(
+    powerSource: String,
+    occupiedPositions: Set<Pair<Int, Int>>,
+): Pair<Int, Int> {
+    val candidates = if (powerSource == "WALL") {
+        listOf(1 to 0, 1 to 1, 2 to 0, 2 to 1)
+    } else {
+        listOf(1 to 0, 2 to 0, 3 to 0, 4 to 0)
+    }
+    return candidates.firstOrNull { it !in occupiedPositions } ?: candidates.first()
+}
+
+private fun sensorBusColumn(sensor: AvailableSensor): Int? {
+    val fromBusId = sensor.busId.trim().toIntOrNull()
+    if (fromBusId != null && fromBusId in 0..3) {
+        return fromBusId
+    }
+    val position = sensor.id.removePrefix("sensor_")
+    return if (position.length == 2) {
+        position[0].digitToIntOrNull()?.takeIf { it in 0..3 }
+    } else {
+        null
+    }
+}
+
+// ---------------------------------------------------------
+// ADD PHYSICAL DEVICE DIALOG
+// Supports registering a new physical device directly onto
+// an open port, or optionally assigning an existing
+// unassigned device if one is present.
+// ---------------------------------------------------------
+
+@Composable
+fun AddPhysicalDeviceDialog(
+    registeredOutlets: List<AvailableOutlet>,
+    unassignedOutlets: List<AvailableOutlet> = emptyList(),
+    isSubmitting: Boolean = false,
+    errorMessage: String? = null,
+    title: String = "Add Device",
+    confirmLabel: String = "Add Device",
+    onDismiss: () -> Unit,
+    onAddNew: (name: String, type: String, powerSource: String, column: Int, row: Int) -> Unit,
+    onAssignExisting: ((AvailableOutlet) -> Unit)? = null,
+) {
+    val canAssignExisting = (onAssignExisting != null) && unassignedOutlets.isNotEmpty()
+    val hasOpenWallSlot =
+        registeredOutlets.count { it.switchable && it.powerSource == "WALL" } < 4
+    val hasOpenLowPowerSlot =
+        registeredOutlets.count { it.switchable && it.powerSource == "LOW_POWER" } < 4
+    val hasAnyOpenSlot = hasOpenWallSlot || hasOpenLowPowerSlot
+
+    var useExisting by remember(canAssignExisting, hasAnyOpenSlot) {
+        mutableStateOf(!hasAnyOpenSlot && canAssignExisting)
+    }
+    var selectedExistingOutletId by remember { mutableStateOf("") }
+
+    var name by remember { mutableStateOf("") }
+    var nameLimitWarning by remember { mutableStateOf(false) }
+    var deviceType by remember { mutableStateOf("Heat") }
+    var powerSource by remember {
+        mutableStateOf(if (hasOpenWallSlot || !hasOpenLowPowerSlot) "WALL" else "LOW_POWER")
+    }
+
+    LaunchedEffect(nameLimitWarning) {
+        if (nameLimitWarning) {
+            delay(2000)
+            nameLimitWarning = false
+        }
+    }
+
+    val occupiedPositions = remember(registeredOutlets, powerSource) {
+        registeredOutlets
+            .asSequence()
+            .filter { it.powerSource == powerSource }
+            .map { it.physicalColumn to it.physicalRow }
+            .toSet()
+    }
+
+    val initialPosition = remember(powerSource, occupiedPositions) {
+        firstOpenOutletPosition(powerSource, occupiedPositions)
+    }
+
+    var selectedColumn by remember(powerSource) { mutableIntStateOf(initialPosition.first) }
+    var selectedRow by remember(powerSource) { mutableIntStateOf(initialPosition.second) }
+
+    val gpio = when (powerSource) {
+        "WALL" -> when (selectedColumn to selectedRow) {
+            1 to 0 -> 17
+            1 to 1 -> 19
+            2 to 0 -> 24
+            2 to 1 -> 25
+            else -> -1
+        }
+
+        else -> when (selectedColumn) {
+            1 -> 26
+            2 -> 27
+            3 -> 28
+            4 -> 16
+            else -> -1
+        }
+    }
+
+    val selectedPositionOccupied = (selectedColumn to selectedRow) in occupiedPositions
+    val selectedExistingOutlet = unassignedOutlets.firstOrNull { it.id == selectedExistingOutletId }
+
+    AlertDialog(
+        onDismissRequest = {
+            if (!isSubmitting) onDismiss()
+        },
+        title = {
+            Text(title)
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 560.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                if (canAssignExisting) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = !useExisting,
+                            onClick = { useExisting = false },
+                            enabled = hasAnyOpenSlot && !isSubmitting,
+                            label = { Text("New Device") }
+                        )
+                        FilterChip(
+                            selected = useExisting,
+                            onClick = { useExisting = true },
+                            enabled = !isSubmitting,
+                            label = { Text("Unassigned (${unassignedOutlets.size})") }
+                        )
+                    }
+                }
+
+                if (useExisting && canAssignExisting) {
+                    Text(
+                        "Select a previously registered device to assign to this terrarium.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.Gray
+                    )
+
+                    unassignedOutlets.forEach { outlet ->
+                        val isSelected = selectedExistingOutletId == outlet.id
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .border(
+                                    width = if (isSelected) 2.dp else 1.dp,
+                                    color = if (isSelected) HardwareGreen
+                                    else MaterialTheme.colorScheme.outlineVariant,
+                                    shape = RoundedCornerShape(10.dp)
+                                )
+                                .clickable(enabled = !isSubmitting) {
+                                    selectedExistingOutletId = outlet.id
+                                },
+                            colors = CardDefaults.cardColors(
+                                containerColor = if (isSelected) Color(0xFFE9EEE8) else HardwareCardColor
+                            )
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                RadioButton(
+                                    selected = isSelected,
+                                    onClick = {
+                                        if (!isSubmitting) selectedExistingOutletId = outlet.id
+                                    }
+                                )
+                                Column {
+                                    Text(
+                                        outlet.name.ifBlank { outlet.id },
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        "${outlet.type.ifBlank { "Device" }} • " +
+                                                "${if (outlet.powerSource == "LOW_POWER") "5V / Low Power" else "Wall Power"} • " +
+                                                "GPIO ${outlet.gpio}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { newValue ->
+                            if (newValue.length <= MAX_NAME_LENGTH) {
+                                name = newValue
+                                nameLimitWarning = false
+                            } else {
+                                nameLimitWarning = true
+                            }
+                        },
+                        label = { Text("Device Name") },
+                        placeholder = { Text("e.g. Heat Lamp") },
+                        singleLine = true,
+                        enabled = !isSubmitting,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    if (nameLimitWarning) {
+                        Text(
+                            "Maximum of $MAX_NAME_LENGTH characters.",
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+
+                    Text(
+                        "Device Type",
+                        fontWeight = FontWeight.Bold
+                    )
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf("Heat", "Light", "Humidity").forEach { type ->
+                            FilterChip(
+                                selected = deviceType == type,
+                                onClick = { deviceType = type },
+                                enabled = !isSubmitting,
+                                label = { Text(type) }
+                            )
+                        }
+                    }
+
+                    Text(
+                        "Power Connection",
+                        fontWeight = FontWeight.Bold
+                    )
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = powerSource == "WALL",
+                            onClick = {
+                                powerSource = "WALL"
+                                val next = firstOpenOutletPosition(
+                                    "WALL",
+                                    registeredOutlets
+                                        .asSequence()
+                                        .filter { it.powerSource == "WALL" }
+                                        .map { it.physicalColumn to it.physicalRow }
+                                        .toSet()
+                                )
+                                selectedColumn = next.first
+                                selectedRow = next.second
+                            },
+                            enabled = !isSubmitting,
+                            label = { Text("Wall Power") }
+                        )
+
+                        FilterChip(
+                            selected = powerSource == "LOW_POWER",
+                            onClick = {
+                                powerSource = "LOW_POWER"
+                                val next = firstOpenOutletPosition(
+                                    "LOW_POWER",
+                                    registeredOutlets
+                                        .asSequence()
+                                        .filter { it.powerSource == "LOW_POWER" }
+                                        .map { it.physicalColumn to it.physicalRow }
+                                        .toSet()
+                                )
+                                selectedColumn = next.first
+                                selectedRow = next.second
+                            },
+                            enabled = !isSubmitting,
+                            label = { Text("5V / Low Power") }
+                        )
+                    }
+
+                    Text(
+                        "Select Physical Connection",
+                        fontWeight = FontWeight.Bold
+                    )
+
+                    if (powerSource == "WALL") {
+                        // WALL POWER: 2 rows x 3 columns
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            // First column: always-on connections
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                repeat(2) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .aspectRatio(1f)
+                                            .background(
+                                                MaterialTheme.colorScheme.surfaceVariant,
+                                                RoundedCornerShape(10.dp)
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally
+                                        ) {
+                                            Text(
+                                                "0",
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Text(
+                                                "Always On",
+                                                style = MaterialTheme.typography.labelSmall
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            VerticalDivider(
+                                modifier = Modifier.height(120.dp),
+                                color = MaterialTheme.colorScheme.outline
+                            )
+
+                            // Selectable columns 1 and 2
+                            Row(
+                                modifier = Modifier.weight(2f),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                (1..2).forEach { column ->
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        (0..1).forEach { row ->
+                                            val position = column to row
+                                            val occupied = position in occupiedPositions
+                                            val selected =
+                                                selectedColumn == column && selectedRow == row
+
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .aspectRatio(1f)
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .background(
+                                                        when {
+                                                            occupied ->
+                                                                MaterialTheme.colorScheme.surfaceVariant
+
+                                                            selected ->
+                                                                HardwareGreen
+
+                                                            else ->
+                                                                MaterialTheme.colorScheme.surface
+                                                        }
+                                                    )
+                                                    .border(
+                                                        width = 1.dp,
+                                                        color = when {
+                                                            selected -> HardwareGreen
+                                                            occupied -> MaterialTheme.colorScheme.outlineVariant
+                                                            else -> MaterialTheme.colorScheme.outline
+                                                        },
+                                                        shape = RoundedCornerShape(10.dp)
+                                                    )
+                                                    .clickable(
+                                                        enabled = !occupied && !isSubmitting
+                                                    ) {
+                                                        selectedColumn = column
+                                                        selectedRow = row
+                                                    },
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    "$column,$row",
+                                                    color = when {
+                                                        selected -> Color.White
+                                                        occupied -> MaterialTheme.colorScheme.onSurfaceVariant
+                                                        else -> MaterialTheme.colorScheme.onSurface
+                                                    },
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        // LOW POWER: four selectable squares in one row
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            (1..4).forEach { column ->
+                                val position = column to 0
+                                val occupied = position in occupiedPositions
+                                val selected = selectedColumn == column
+
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .aspectRatio(1f)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(
+                                            when {
+                                                occupied ->
+                                                    MaterialTheme.colorScheme.surfaceVariant
+
+                                                selected ->
+                                                    HardwareGreen
+
+                                                else ->
+                                                    MaterialTheme.colorScheme.surface
+                                            }
+                                        )
+                                        .border(
+                                            width = 1.dp,
+                                            color = when {
+                                                selected -> HardwareGreen
+                                                occupied -> MaterialTheme.colorScheme.outlineVariant
+                                                else -> MaterialTheme.colorScheme.outline
+                                            },
+                                            shape = RoundedCornerShape(10.dp)
+                                        )
+                                        .clickable(enabled = !occupied && !isSubmitting) {
+                                            selectedColumn = column
+                                            selectedRow = 0
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        column.toString(),
+                                        fontWeight = FontWeight.Bold,
+                                        color = when {
+                                            selected -> Color.White
+                                            occupied -> MaterialTheme.colorScheme.onSurfaceVariant
+                                            else -> MaterialTheme.colorScheme.onSurface
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (selectedPositionOccupied) {
+                        Text(
+                            "This connection is already registered.",
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+
+                    Text(
+                        "GPIO: $gpio",
+                        fontWeight = FontWeight.Bold,
+                        color = HardwareGreen
+                    )
+                }
+
+                errorMessage?.let {
+                    Text(
+                        it,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            if (useExisting && canAssignExisting) {
+                TextButton(
+                    enabled = selectedExistingOutlet != null && !isSubmitting,
+                    onClick = {
+                        selectedExistingOutlet?.let { onAssignExisting(it) }
+                    }
+                ) {
+                    if (isSubmitting) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp
+                        )
+                    } else {
+                        Text("Assign", color = HardwareGreen)
+                    }
+                }
+            } else {
+                TextButton(
+                    enabled = name.isNotBlank() &&
+                            !selectedPositionOccupied &&
+                            gpio >= 0 &&
+                            !isSubmitting,
+                    onClick = {
+                        onAddNew(
+                            name.trim(),
+                            deviceType,
+                            powerSource,
+                            selectedColumn,
+                            selectedRow
+                        )
+                    }
+                ) {
+                    if (isSubmitting) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp
+                        )
+                    } else {
+                        Text(confirmLabel, color = HardwareGreen)
+                    }
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(
+                enabled = !isSubmitting,
+                onClick = onDismiss
+            ) {
+                Text("Cancel")
+            }
+        }
+    )
+}
+
+// ---------------------------------------------------------
+// ADD SENSOR DIALOG
+// Populates sensor models from Firestore's global
+// `supported_sensors` collection. Each matrix column
+// represents an I2C bus, and the I2C address comes from
+// the selected sensor model. Duplicate models or duplicate
+// I2C addresses on the same column (bus) are blocked.
+// ---------------------------------------------------------
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AddSensorDialog(
+    registeredSensors: List<AvailableSensor>,
+    supportedSensors: List<SupportedSensorModel>,
+    unassignedSensors: List<AvailableSensor> = emptyList(),
+    isLoadingModels: Boolean = false,
+    isSubmitting: Boolean = false,
+    errorMessage: String? = null,
+    title: String = "Add Sensor",
+    confirmLabel: String = "Add Sensor",
+    onDismiss: () -> Unit,
+    onAddNew: (
+        model: String,
+        displayName: String,
+        column: Int,
+        row: Int,
+        i2cAddress: String,
+        sensorType: String,
+    ) -> Unit,
+    onAssignExisting: ((AvailableSensor) -> Unit)? = null,
+) {
+    val canAssignExisting = (onAssignExisting != null) && unassignedSensors.isNotEmpty()
+    val hasOpenPort = registeredSensors.size < 16
+
+    var useExisting by remember(canAssignExisting, hasOpenPort) {
+        mutableStateOf(!hasOpenPort && canAssignExisting)
+    }
+    var selectedExistingSensorId by remember { mutableStateOf("") }
+
+    var sensorName by remember { mutableStateOf("") }
+    var nameLimitWarning by remember { mutableStateOf(false) }
+    var selectedModel by remember { mutableStateOf<SupportedSensorModel?>(null) }
+    var modelDropdownExpanded by remember { mutableStateOf(false) }
+    var selectedColumn by remember { mutableIntStateOf(-1) }
+    var selectedRow by remember { mutableIntStateOf(-1) }
+    var validationError by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(nameLimitWarning) {
+        if (nameLimitWarning) {
+            delay(2000)
+            nameLimitWarning = false
+        }
+    }
+
+    // Keep selectedModel synced if supportedSensors updates from Firestore.
+    LaunchedEffect(supportedSensors) {
+        val current = selectedModel
+        if (current != null && supportedSensors.none { it.id == current.id }) {
+            selectedModel = supportedSensors.firstOrNull {
+                it.model.equals(current.model, ignoreCase = true)
+            }
+        }
+    }
+
+    val i2cAddress = selectedModel?.i2cAddress ?: "Select a sensor model"
+
+    // Extract occupied matrix positions from registered sensor IDs.
+    // Example: sensor_12 means column 1 (bus 1), row 2.
+    val occupiedPositions = remember(registeredSensors) {
+        registeredSensors.mapNotNull { sensor ->
+            val position = sensor.id.removePrefix("sensor_")
+
+            if (position.length == 2) {
+                val column = position[0].digitToIntOrNull()
+                val row = position[1].digitToIntOrNull()
+
+                if (
+                    column != null &&
+                    row != null &&
+                    column in 0..3 &&
+                    row in 0..3
+                ) {
+                    column to row
+                } else {
+                    null
+                }
+            } else {
+                null
+            }
+        }.toSet()
+    }
+
+    fun hasBusConflict(column: Int, candidate: SupportedSensorModel?): Boolean {
+        if (candidate == null || column !in 0..3) return false
+        return registeredSensors.any { existing ->
+            sensorBusColumn(existing) == column && (
+                existing.model.equals(candidate.model, ignoreCase = true) ||
+                    existing.i2cAddress.equals(candidate.i2cAddress, ignoreCase = true)
+                )
+        }
+    }
+
+    val conflictInSelectedColumn = hasBusConflict(selectedColumn, selectedModel)
+
+    val selectedExistingSensor =
+        unassignedSensors.firstOrNull { it.id == selectedExistingSensorId }
+
+    AlertDialog(
+        onDismissRequest = {
+            if (!isSubmitting) onDismiss()
+        },
+        title = {
+            Text(title)
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 600.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                if (canAssignExisting) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = !useExisting,
+                            onClick = { useExisting = false },
+                            enabled = hasOpenPort && !isSubmitting,
+                            label = { Text("New Sensor") }
+                        )
+                        FilterChip(
+                            selected = useExisting,
+                            onClick = { useExisting = true },
+                            enabled = !isSubmitting,
+                            label = { Text("Unassigned (${unassignedSensors.size})") }
+                        )
+                    }
+                }
+
+                if (useExisting && canAssignExisting) {
+                    Text(
+                        "Select a previously registered sensor to assign to this terrarium.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.Gray
+                    )
+
+                    unassignedSensors.forEach { sensor ->
+                        val isSelected = selectedExistingSensorId == sensor.id
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .border(
+                                    width = if (isSelected) 2.dp else 1.dp,
+                                    color = if (isSelected) HardwareGreen
+                                    else MaterialTheme.colorScheme.outlineVariant,
+                                    shape = RoundedCornerShape(10.dp)
+                                )
+                                .clickable(enabled = !isSubmitting) {
+                                    selectedExistingSensorId = sensor.id
+                                },
+                            colors = CardDefaults.cardColors(
+                                containerColor = if (isSelected) Color(0xFFE9EEE8) else HardwareCardColor
+                            )
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                RadioButton(
+                                    selected = isSelected,
+                                    onClick = {
+                                        if (!isSubmitting) selectedExistingSensorId = sensor.id
+                                    }
+                                )
+                                Column {
+                                    Text(
+                                        sensor.displayName.ifBlank { sensor.id },
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        "${sensor.model.ifBlank { "Sensor" }} • ${sensor.id} • Bus ${sensor.busId} (${sensor.i2cAddress})",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    Text(
+                        "Sensor Information",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = HardwareGreen
+                    )
+
+                    OutlinedTextField(
+                        value = sensorName,
+                        onValueChange = { newValue ->
+                            if (newValue.length <= MAX_NAME_LENGTH) {
+                                sensorName = newValue
+                                nameLimitWarning = false
+                                validationError = null
+                            } else {
+                                nameLimitWarning = true
+                            }
+                        },
+                        label = { Text("Sensor Name") },
+                        placeholder = { Text("e.g. Left Side") },
+                        singleLine = true,
+                        enabled = !isSubmitting,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    if (nameLimitWarning) {
+                        Text(
+                            "Maximum of $MAX_NAME_LENGTH characters.",
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+
+                    ExposedDropdownMenuBox(
+                        expanded = modelDropdownExpanded,
+                        onExpandedChange = {
+                            if (!isSubmitting && supportedSensors.isNotEmpty()) {
+                                modelDropdownExpanded = !modelDropdownExpanded
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        OutlinedTextField(
+                            value = selectedModel?.let { "${it.model} (${it.i2cAddress})" } ?: "",
+                            onValueChange = {},
+                            readOnly = true,
+                            enabled = !isSubmitting && supportedSensors.isNotEmpty(),
+                            label = { Text("Sensor Model") },
+                            placeholder = {
+                                Text(
+                                    when {
+                                        isLoadingModels -> "Loading supported sensors..."
+                                        supportedSensors.isEmpty() -> "No supported sensors found"
+                                        else -> "Select a sensor model"
+                                    }
+                                )
+                            },
+                            trailingIcon = {
+                                ExposedDropdownMenuDefaults.TrailingIcon(
+                                    expanded = modelDropdownExpanded
+                                )
+                            },
+                            isError = validationError == "Select a sensor model.",
+                            modifier = Modifier
+                                .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable)
+                                .fillMaxWidth()
+                        )
+
+                        ExposedDropdownMenu(
+                            expanded = modelDropdownExpanded,
+                            onDismissRequest = { modelDropdownExpanded = false }
+                        ) {
+                            supportedSensors.forEach { option ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Column {
+                                            Text(
+                                                option.model,
+                                                fontWeight = FontWeight.Medium
+                                            )
+                                            Text(
+                                                "I²C Address: ${option.i2cAddress}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    },
+                                    onClick = {
+                                        selectedModel = option
+                                        modelDropdownExpanded = false
+                                        validationError = null
+                                        if (hasBusConflict(selectedColumn, option)) {
+                                            selectedColumn = -1
+                                            selectedRow = -1
+                                        }
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    if (!isLoadingModels && supportedSensors.isEmpty()) {
+                        Text(
+                            "No supported sensor models were found in Firestore (supported_sensors).",
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+
+                    if (conflictInSelectedColumn && selectedModel != null) {
+                        Text(
+                            "A ${selectedModel!!.model} sensor (or address ${selectedModel!!.i2cAddress}) is already registered on Bus $selectedColumn.",
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+
+                    HorizontalDivider()
+
+                    Text(
+                        "Select Physical Port",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = HardwareGreen
+                    )
+
+                    Text(
+                        "Each column is a separate I²C bus. Two sensors of the same model or I²C address cannot share a column.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.Gray
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        repeat(4) { column ->
+                            Text(
+                                text = "Bus $column",
+                                modifier = Modifier.weight(1f),
+                                textAlign = TextAlign.Center,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = HardwareGreen
+                            )
+                        }
+                    }
+
+                    repeat(4) { row ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            repeat(4) { column ->
+                                val selected =
+                                    selectedColumn == column && selectedRow == row
+                                val isOccupied =
+                                    (column to row) in occupiedPositions
+                                val columnConflict =
+                                    hasBusConflict(column, selectedModel) && !isOccupied
+                                val buttonEnabled =
+                                    !isOccupied && !columnConflict && !isSubmitting
+
+                                Button(
+                                    onClick = {
+                                        selectedColumn = column
+                                        selectedRow = row
+                                        validationError = null
+                                    },
+                                    enabled = buttonEnabled,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .aspectRatio(1f),
+                                    shape = RoundedCornerShape(8.dp),
+                                    contentPadding = PaddingValues(2.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = when {
+                                            selected -> HardwareGreen
+                                            isOccupied || columnConflict -> Color(0xFFD1D1D1)
+                                            else -> Color(0xFFE9EEE8)
+                                        },
+                                        contentColor = when {
+                                            selected -> Color.White
+                                            isOccupied || columnConflict -> Color.Gray
+                                            else -> HardwareGreen
+                                        },
+                                        disabledContainerColor = Color(0xFFD1D1D1),
+                                        disabledContentColor = Color.Gray
+                                    )
+                                ) {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.Center
+                                    ) {
+                                        Text(
+                                            "($column,$row)",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold
+                                        )
+
+                                        Text(
+                                            when {
+                                                isOccupied -> "In Use"
+                                                columnConflict -> "Same Bus"
+                                                selected -> "Selected"
+                                                else -> "Open"
+                                            },
+                                            textAlign = TextAlign.Center,
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    HorizontalDivider()
+
+                    Card(
+                        colors = CardDefaults.cardColors(
+                            containerColor = HardwareCardColor
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                "I²C Bus (Column): ${
+                                    if (selectedColumn >= 0) selectedColumn else "Not selected"
+                                }"
+                            )
+
+                            Text("I²C Address (from model): $i2cAddress")
+
+                            Text(
+                                "Matrix Position: ${
+                                    if (selectedColumn >= 0 && selectedRow >= 0) {
+                                        "($selectedColumn, $selectedRow)"
+                                    } else {
+                                        "Not selected"
+                                    }
+                                }"
+                            )
+
+                            if (selectedColumn >= 0 && selectedRow >= 0) {
+                                Text(
+                                    "Generated Sensor ID: sensor_${selectedColumn}${selectedRow}",
+                                    fontWeight = FontWeight.Bold,
+                                    color = HardwareGreen
+                                )
+                            }
+                        }
+                    }
+                }
+
+                (validationError ?: errorMessage)?.let {
+                    Text(
+                        it,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            if (useExisting && canAssignExisting) {
+                TextButton(
+                    enabled = selectedExistingSensor != null && !isSubmitting,
+                    onClick = {
+                        selectedExistingSensor?.let { onAssignExisting(it) }
+                    }
+                ) {
+                    if (isSubmitting) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp
+                        )
+                    } else {
+                        Text("Assign", color = HardwareGreen)
+                    }
+                }
+            } else {
+                TextButton(
+                    enabled = !isSubmitting,
+                    onClick = {
+                        val chosenModel = selectedModel
+                        when {
+                            sensorName.isBlank() -> {
+                                validationError = "Enter a sensor name."
+                            }
+
+                            chosenModel == null -> {
+                                validationError = "Select a sensor model."
+                            }
+
+                            selectedColumn !in 0..3 || selectedRow !in 0..3 -> {
+                                validationError = "Select a physical port."
+                            }
+
+                            (selectedColumn to selectedRow) in occupiedPositions -> {
+                                validationError =
+                                    "That physical port is already registered."
+                            }
+
+                            hasBusConflict(selectedColumn, chosenModel) -> {
+                                validationError =
+                                    "A ${chosenModel.model} sensor (or address ${chosenModel.i2cAddress}) is already registered on Bus $selectedColumn."
+                            }
+
+                            else -> {
+                                onAddNew(
+                                    chosenModel.model,
+                                    sensorName.trim(),
+                                    selectedColumn,
+                                    selectedRow,
+                                    chosenModel.i2cAddress,
+                                    chosenModel.type
+                                )
+                            }
+                        }
+                    }
+                ) {
+                    if (isSubmitting) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp
+                        )
+                    } else {
+                        Text(confirmLabel, color = HardwareGreen)
+                    }
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(
+                enabled = !isSubmitting,
+                onClick = onDismiss
+            ) {
+                Text("Cancel")
+            }
+        }
+    )
+}
