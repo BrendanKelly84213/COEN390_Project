@@ -19,10 +19,13 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.example.frontend.components.DEFAULT_LIVESTREAM_URL
+import com.example.frontend.components.LivestreamPlayer
 import com.example.frontend.components.TopBar
 import com.example.frontend.data.AvailableOutlet
 import com.example.frontend.data.AvailableSensor
 import com.example.frontend.data.DeviceRepository
+import com.example.frontend.data.LivestreamRepository
 import com.example.frontend.data.TerrariumDevice
 import com.example.frontend.data.SensorReading
 import com.example.frontend.data.SensorRepository
@@ -35,7 +38,7 @@ import kotlinx.coroutines.delay
 fun TerrariumScreen(
     terrariumId: String,
     onBackClick: () -> Unit = {},
-    onLivestreamClick: () -> Unit = {},
+    onLivestreamClick: (() -> Unit)? = null,
     onTerrariumClick: (String) -> Unit = {},
     onSensorClick: (String, String) -> Unit = { _, _ -> },
     onAddSensorClick: () -> Unit = {}
@@ -45,6 +48,7 @@ fun TerrariumScreen(
     var assignedDevices by remember { mutableStateOf<List<TerrariumDevice>>(emptyList()) }
     var availableOutlets by remember { mutableStateOf<List<AvailableOutlet>>(emptyList()) }
     var terrariumName by remember { mutableStateOf("Loading terrarium...") }
+    var livestreamUrl by remember { mutableStateOf(DEFAULT_LIVESTREAM_URL) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
     var showAddSensorDialog by remember { mutableStateOf(false) }
@@ -58,6 +62,18 @@ fun TerrariumScreen(
     val sensorRepository = remember { SensorRepository.create() }
     val terrariumRepository = remember { TerrariumRepository() }
     val deviceRepository = remember { DeviceRepository() }
+    val livestreamRepository = remember { LivestreamRepository() }
+
+    DisposableEffect(livestreamRepository, terrariumId) {
+        val listener = livestreamRepository.listenToStreamUrl(
+            terrariumId = terrariumId,
+            onUpdate = { resolvedUrl -> livestreamUrl = resolvedUrl },
+            onError = { exception ->
+                Log.w("TerrariumScreen", "Using fallback livestream URL", exception)
+            }
+        )
+        onDispose { listener.remove() }
+    }
 
     LaunchedEffect(terrariumId) {
         terrariumRepository.getTerrarium(
@@ -161,23 +177,14 @@ fun TerrariumScreen(
 
             item {
                 Text("Livestream", style = MaterialTheme.typography.titleMedium)
-                Card(
-                    onClick = onLivestreamClick,
+                Spacer(modifier = Modifier.height(8.dp))
+                LivestreamPlayer(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(200.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surface
-                    )
-                ) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text(
-                            "Livestream Thumbnail\nTap to view stream",
-                            textAlign = TextAlign.Center,
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                    }
-                }
+                        .aspectRatio(16f / 9f),
+                    streamUrl = livestreamUrl,
+                    onExpandClick = onLivestreamClick
+                )
             }
 
             item {
