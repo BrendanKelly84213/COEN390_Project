@@ -44,6 +44,24 @@ def _clean_str(value: Any, default: str = "") -> str:
     return cleaned if cleaned is not None else default
 
 
+def _clean_str_list(value: Any) -> tuple[str, ...]:
+    if value is None:
+        return ()
+    if isinstance(value, str):
+        cleaned = value.strip()
+        return (cleaned,) if cleaned else ()
+    if isinstance(value, (list, tuple, set, frozenset)):
+        seen: set[str] = set()
+        items: list[str] = []
+        for item in value:
+            cleaned = _clean_optional_str(item)
+            if cleaned and cleaned not in seen:
+                seen.add(cleaned)
+                items.append(cleaned)
+        return tuple(items)
+    return ()
+
+
 def _number(value: Any) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
@@ -193,8 +211,20 @@ class SensorConfig:
     sensor_type: str = "humidity|temperature"
     capabilities: frozenset[str] = SUPPORTED_METRICS
     outlet_id: str | None = None
+    outlet_ids: tuple[str, ...] = ()
     alert_thresholds: AlertThresholds = field(default_factory=AlertThresholds)
     user_id: str | None = None
+
+    def __post_init__(self) -> None:
+        merged: list[str] = []
+        seen: set[str] = set()
+        for raw in (self.outlet_id, *self.outlet_ids):
+            cleaned = _clean_optional_str(raw)
+            if cleaned and cleaned not in seen:
+                seen.add(cleaned)
+                merged.append(cleaned)
+        object.__setattr__(self, "outlet_ids", tuple(merged))
+        object.__setattr__(self, "outlet_id", merged[0] if merged else None)
 
     @property
     def address_hex(self) -> str:
@@ -250,6 +280,11 @@ class SensorConfig:
         outlet_id = _clean_optional_str(
             data.get("outlet_id") if "outlet_id" in data else data.get("outletId")
         )
+        outlet_ids = _clean_str_list(
+            data.get("outlet_ids")
+            if "outlet_ids" in data
+            else data.get("outletIds")
+        )
         raw_thresholds = data.get("alert_thresholds")
         thresholds = (
             AlertThresholds.from_mapping(raw_thresholds)
@@ -267,6 +302,7 @@ class SensorConfig:
             sensor_type=raw_type,
             capabilities=capabilities,
             outlet_id=outlet_id,
+            outlet_ids=outlet_ids,
             alert_thresholds=thresholds,
             user_id=_clean_optional_str(
                 data.get("userId") if "userId" in data else data.get("user_id")
@@ -450,31 +486,39 @@ class TerrariumConfig:
     sensors: tuple[SensorConfig, ...] = ()
     outlets: tuple[OutletConfig, ...] = ()
 
+    def outlets_for_sensor(self, sensor_id: str) -> list[OutletConfig]:
+        """Return all outlets linked to ``sensor_id`` (1-to-many supported)."""
+        return [outlet for outlet in self.outlets if outlet.sensor_id == sensor_id]
+
     def validate_associations(self) -> list[str]:
-        """Return warnings if any sensor<->outlet association breaks 1-to-1 rules."""
+        """Return warnings if sensor<->outlet associations are inconsistent.
+
+        One sensor may drive multiple outlets (for example, one SHT35 driving
+        both a heater and a humidifier), while each outlet maps to at most one
+        sensor.
+        """
         warnings: list[str] = []
         sensors_by_id = {sensor.sensor_id: sensor for sensor in self.sensors}
         outlets_by_id = {outlet.outlet_id: outlet for outlet in self.outlets}
 
         outlet_to_sensors: dict[str, list[str]] = {}
         for sensor in self.sensors:
-            if not sensor.outlet_id:
-                continue
-            outlet_to_sensors.setdefault(sensor.outlet_id, []).append(
-                sensor.sensor_id
-            )
-            outlet = outlets_by_id.get(sensor.outlet_id)
-            if outlet is None:
-                warnings.append(
-                    f"Terrarium {self.terrarium_id}: sensor {sensor.sensor_id!r} "
-                    f"references unknown outlet {sensor.outlet_id!r}"
+            for outlet_id in sensor.outlet_ids:
+                outlet_to_sensors.setdefault(outlet_id, []).append(
+                    sensor.sensor_id
                 )
-            elif outlet.sensor_id and outlet.sensor_id != sensor.sensor_id:
-                warnings.append(
-                    f"Terrarium {self.terrarium_id}: sensor {sensor.sensor_id!r} "
-                    f"points to outlet {outlet.outlet_id!r}, which points back to "
-                    f"sensor {outlet.sensor_id!r}"
-                )
+                outlet = outlets_by_id.get(outlet_id)
+                if outlet is None:
+                    warnings.append(
+                        f"Terrarium {self.terrarium_id}: sensor {sensor.sensor_id!r} "
+                        f"references unknown outlet {outlet_id!r}"
+                    )
+                elif outlet.sensor_id and outlet.sensor_id != sensor.sensor_id:
+                    warnings.append(
+                        f"Terrarium {self.terrarium_id}: sensor {sensor.sensor_id!r} "
+                        f"points to outlet {outlet.outlet_id!r}, which points back to "
+                        f"sensor {outlet.sensor_id!r}"
+                    )
 
         for outlet_id, linked_sensors in outlet_to_sensors.items():
             if len(linked_sensors) > 1:
@@ -483,25 +527,24 @@ class TerrariumConfig:
                     f"referenced by multiple sensors: {linked_sensors}"
                 )
 
-        sensor_to_outlets: dict[str, list[str]] = {}
         for outlet in self.outlets:
             if not outlet.sensor_id:
                 continue
-            sensor_to_outlets.setdefault(outlet.sensor_id, []).append(
-                outlet.outlet_id
-            )
             sensor = sensors_by_id.get(outlet.sensor_id)
             if sensor is None:
                 warnings.append(
                     f"Terrarium {self.terrarium_id}: outlet {outlet.outlet_id!r} "
                     f"references unknown sensor {outlet.sensor_id!r}"
                 )
-
-        for sensor_id, linked_outlets in sensor_to_outlets.items():
-            if len(linked_outlets) > 1:
+            elif (
+                outlet.control_metric is not None
+                and outlet.control_metric not in sensor.capabilities
+            ):
                 warnings.append(
-                    f"Terrarium {self.terrarium_id}: sensor {sensor_id!r} is "
-                    f"referenced by multiple outlets: {linked_outlets}"
+                    f"Terrarium {self.terrarium_id}: outlet {outlet.outlet_id!r} "
+                    f"({outlet.outlet_type}) requires {outlet.control_metric}, "
+                    f"which sensor {sensor.sensor_id!r} ({sensor.sensor_type}) "
+                    f"does not measure"
                 )
 
         return warnings

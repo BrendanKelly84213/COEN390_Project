@@ -188,6 +188,62 @@ class ModelParsingTests(unittest.TestCase):
         warnings = terrarium.validate_associations()
         self.assertTrue(any("multiple sensors" in w for w in warnings))
 
+    def test_allows_one_sensor_controlling_multiple_outlets(self) -> None:
+        sht35 = SensorConfig.from_firestore(
+            "t1",
+            "sht35_1",
+            {
+                "bus_id": "0",
+                "i2c_address": "0x44",
+                "type": "humidity|temperature",
+                "outlet_ids": ["heater_1", "humidifier_1"],
+            },
+        )
+        assert sht35 is not None
+        self.assertEqual(sht35.outlet_ids, ("heater_1", "humidifier_1"))
+        self.assertEqual(sht35.outlet_id, "heater_1")
+
+        heater = OutletConfig(
+            terrarium_id="t1", outlet_id="heater_1", outlet_type="Heat", sensor_id="sht35_1"
+        )
+        humidifier = OutletConfig(
+            terrarium_id="t1",
+            outlet_id="humidifier_1",
+            outlet_type="Humidifier",
+            sensor_id="sht35_1",
+        )
+        terrarium = TerrariumConfig(
+            terrarium_id="t1", sensors=(sht35,), outlets=(heater, humidifier)
+        )
+
+        self.assertEqual(terrarium.validate_associations(), [])
+        self.assertEqual(
+            [o.outlet_id for o in terrarium.outlets_for_sensor("sht35_1")],
+            ["heater_1", "humidifier_1"],
+        )
+
+    def test_warns_when_outlet_metric_is_not_supported_by_sensor(self) -> None:
+        temp_only = SensorConfig(
+            terrarium_id="t1",
+            sensor_id="s_temp",
+            bus_num=0,
+            i2c_address=0x44,
+            sensor_type="temperature",
+            capabilities=frozenset({"temperature"}),
+        )
+        humidifier = OutletConfig(
+            terrarium_id="t1",
+            outlet_id="hum_1",
+            outlet_type="Humidifier",
+            sensor_id="s_temp",
+        )
+        terrarium = TerrariumConfig(
+            terrarium_id="t1", sensors=(temp_only,), outlets=(humidifier,)
+        )
+
+        warnings = terrarium.validate_associations()
+        self.assertTrue(any("requires humidity" in w for w in warnings))
+
 
 class EvaluateReadingsTests(unittest.TestCase):
     def test_publishes_below_and_above_alerts_per_sensor(self) -> None:

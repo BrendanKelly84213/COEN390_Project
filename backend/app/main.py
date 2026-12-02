@@ -30,6 +30,7 @@ class SensorReading(BaseModel):
     model: str | None = None
     type: str | None = None
     outlet_id: str | None = None
+    outlet_ids: list[str] | None = None
 
 
 class SensorBundle(BaseModel):
@@ -64,6 +65,7 @@ class SensorConfigResponse(BaseModel):
     type: str
     capabilities: list[str]
     outlet_id: str | None = None
+    outlet_ids: list[str] = []
     alert_thresholds: AlertThresholdsResponse
 
 
@@ -132,6 +134,19 @@ def _serialize_terrarium(
                 type=sensor.sensor_type,
                 capabilities=sorted(sensor.capabilities),
                 outlet_id=sensor.outlet_id,
+                outlet_ids=list(
+                    dict.fromkeys(
+                        (
+                            *sensor.outlet_ids,
+                            *(
+                                outlet.outlet_id
+                                for outlet in terrarium.outlets_for_sensor(
+                                    sensor.sensor_id
+                                )
+                            ),
+                        )
+                    )
+                ),
                 alert_thresholds=AlertThresholdsResponse(
                     enabled=sensor.alert_thresholds.enabled,
                     min_temperature=sensor.alert_thresholds.min_temperature,
@@ -187,6 +202,7 @@ def _build_bundle(readings: list[dict], timestamp: datetime) -> SensorBundle:
                 model=item.get("model"),
                 type=item.get("type"),
                 outlet_id=item.get("outlet_id"),
+                outlet_ids=item.get("outlet_ids"),
             )
             for item in readings
         ],
