@@ -83,7 +83,7 @@ class DeviceRepository(
         return when (powerSource) {
             "WALL" -> {
                 when (column to row) {
-                    1 to 0 -> 5
+                    1 to 0 -> 18
                     1 to 1 -> 25
                     2 to 0 -> 26
                     2 to 1 -> 16
