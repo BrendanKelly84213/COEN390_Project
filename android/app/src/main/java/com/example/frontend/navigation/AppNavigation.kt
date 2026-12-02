@@ -22,8 +22,9 @@ import com.example.frontend.screens.SetupScreen
 import com.example.frontend.screens.SettingsScreen
 import com.example.frontend.screens.LoginScreen
 import com.example.frontend.screens.SignUpScreen
-
+import com.example.frontend.screens.ForgotPasswordScreen
 import com.google.firebase.auth.FirebaseAuth
+import com.example.frontend.screens.ApplicationInfoScreen
 
 @Composable
 fun AppNavigation() {
@@ -34,6 +35,9 @@ fun AppNavigation() {
     val firebaseAuth = remember {
         FirebaseAuth.getInstance()
     }
+    var resetLoading by remember { mutableStateOf(false) }
+    var resetError by remember { mutableStateOf<String?>(null) }
+    var resetSuccess by remember { mutableStateOf<String?>(null) }
 
     // Listen for Firebase authentication changes.
     DisposableEffect(firebaseAuth, navController) {
@@ -73,7 +77,12 @@ fun AppNavigation() {
     val currentRoute = backStackEntry?.destination?.route
 
     val showBottomBar = currentRoute != null &&
-            currentRoute !in listOf("auth_loading", "login", "signup")
+            currentRoute !in listOf(
+        "auth_loading",
+        "login",
+        "signup",
+        "forgot_password"
+    )
 
     val openTerrarium: (String) -> Unit = { terrariumId ->
         navController.navigate("terrarium/${Uri.encode(terrariumId)}") {
@@ -144,6 +153,11 @@ fun AppNavigation() {
                         loginError = null
                         signUpError = null
                         navController.navigate("signup")
+                    },
+
+                    onForgotPasswordClick = {
+                        loginError = null
+                        navController.navigate("forgot_password")
                     },
 
                     onLoginClick = { email, password ->
@@ -309,13 +323,69 @@ fun AppNavigation() {
                 )
             }
 
+            composable("application_info") {
+                ApplicationInfoScreen(
+                    onBackClick = {
+                        navController.popBackStack()
+                    },
+                    onTerrariumClick = openTerrarium
+                )
+            }
+
+            composable("forgot_password") {
+
+                ForgotPasswordScreen(
+                    onBackClick = {
+                        resetError = null
+                        resetSuccess = null
+                        navController.popBackStack()
+                    },
+
+                    isLoading = resetLoading,
+                    successMessage = resetSuccess,
+                    errorMessage = resetError,
+
+                    onResetPasswordClick = { email ->
+
+                        resetLoading = true
+                        resetError = null
+                        resetSuccess = null
+
+                        firebaseAuth.sendPasswordResetEmail(email)
+                            .addOnCompleteListener { task ->
+
+                                resetLoading = false
+
+                                if (task.isSuccessful) {
+                                    resetSuccess =
+                                        "If an account exists for this email, a password reset link has been sent."
+                                } else {
+                                    resetError =
+                                        task.exception?.localizedMessage
+                                            ?: "Unable to send password reset email."
+                                }
+                            }
+                    }
+                )
+            }
+
+            composable("application_info") {
+                ApplicationInfoScreen(
+                    onBackClick = {
+                        navController.popBackStack()
+                    },
+                    onTerrariumClick = openTerrarium
+                )
+            }
+
             // SETTINGS
             composable("settings") {
-
                 SettingsScreen(
                     onLogoutClick = {
                         authRepository.signOut()
-                        // AuthStateListener redirects to login.
+                    },
+                    onApplicationInfoClick = {
+                        navController.navigate("application_info")
                     }
                 )
             }

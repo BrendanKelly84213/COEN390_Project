@@ -14,7 +14,6 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         // Sign out any previously authenticated user on app launch.
-        FirebaseAuth.getInstance().signOut()
 
         enableEdgeToEdge()
 
