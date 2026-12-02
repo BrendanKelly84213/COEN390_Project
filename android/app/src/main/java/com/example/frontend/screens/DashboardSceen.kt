@@ -125,18 +125,6 @@ fun DashboardScreen(
                 sensorRepository.listenToLatest(
                     onUpdate = { readings ->
                         sensors = readings
-
-                        Log.d(
-                            "DashboardScreen",
-                            "Received ${readings.size} sensors"
-                        )
-
-                        readings.forEach { sensor ->
-                            Log.d(
-                                "DashboardScreen",
-                                "Sensor ${sensor.id}, terrariumId: ${sensor.terrariumId}"
-                            )
-                        }
                     },
                     onError = { error ->
                         Log.e(
@@ -160,15 +148,23 @@ fun DashboardScreen(
 
     val displayedSensors = previewSensors ?: sensors
 
-    val displayedTerrariums = if (previewSensors != null) {
-        displayedSensors
-            .groupBy { it.terrariumId }
-            .map { (id, _) ->
+    val sensorsByTerrarium = remember(displayedSensors) {
+        displayedSensors.groupBy { it.terrariumId }
+    }
+
+    val displayedTerrariums = remember(previewSensors, sensorsByTerrarium, terrariums) {
+        if (previewSensors != null) {
+            sensorsByTerrarium.keys.map { id ->
                 Terrarium(id = id, name = id)
             }
-    } else {
-        terrariums
+        } else {
+            terrariums
+        }
     }
+
+    var terrariumToDelete by remember { mutableStateOf<Terrarium?>(null) }
+    var isDeletingTerrarium by remember { mutableStateOf(false) }
+    var showSensorWarningDialog by remember { mutableStateOf(false) }
 
     // ---------------------------------------------------------
     // DASHBOARD
@@ -193,7 +189,7 @@ fun DashboardScreen(
 
             // HEADER
 
-            item {
+            item(key = "header", contentType = "header") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -226,176 +222,146 @@ fun DashboardScreen(
 
             items(
                 items = displayedTerrariums,
-                key = { it.id }
+                key = { it.id },
+                contentType = { "terrarium_card" }
             ) { terrarium ->
 
-                var showDeleteConfirmation by remember(terrarium.id) {
-                    mutableStateOf(false)
+                val terrariumSensors = sensorsByTerrarium[terrarium.id].orEmpty()
+
+                val livestreamUrl = remember(livestreamBaseUrl, terrarium.livestreamPath) {
+                    terrarium.livestreamPath
+                        .takeIf { it.isNotBlank() }
+                        ?.let { path ->
+                            LivestreamRepository.buildHlsUrl(livestreamBaseUrl, path)
+                        }
+                        ?.takeIf { it.isNotBlank() }
                 }
 
-                var isDeleting by remember(terrarium.id) {
-                    mutableStateOf(false)
-                }
-
-                Log.d(
-                    "DashboardScreen",
-                    "Terrarium: ${terrarium.name}, ID: ${terrarium.id}"
-                )
-
-                val terrariumSensors = displayedSensors.filter {
-                    it.terrariumId == terrarium.id
-                }
-
-                var showSensorWarning by remember(terrarium.id) {
-                    mutableStateOf(false)
-                }
-
-                Column(
+                TerrariumCard(
+                    terrariumName = terrarium.name,
+                    readings = terrariumSensors,
                     modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    TerrariumCard(
-                        terrariumName = terrarium.name,
-                        readings = terrariumSensors,
-                        modifier = Modifier.fillMaxWidth(),
-
-                        // Resolve live HLS URL from the server base URL + this terrarium's camera path.
-                        livestreamUrl = terrarium.livestreamPath
-                            .takeIf { it.isNotBlank() }
-                            ?.let { path ->
-                                LivestreamRepository.buildHlsUrl(livestreamBaseUrl, path)
-                            }
-                            ?.takeIf { it.isNotBlank() },
-
-                        onClick = {
-                            onTerrariumClick(terrarium.id)
-                        },
-
-                        onDeleteClick = {
-                            if (terrariumSensors.isNotEmpty()) {
-                                showSensorWarning = true
-                            } else {
-                                showDeleteConfirmation = true
-                            }
-                        },
-
-                        onRenameSensor = { sensorId, newName ->
-                            sensorRepository.renameSensor(
-                                terrariumId = terrarium.id,
-                                sensorId = sensorId,
-                                newName = newName,
-                                onSuccess = {
-                                    Log.d(
-                                        "Dashboard",
-                                        "Sensor renamed successfully"
-                                    )
-                                },
-                                onError = { exception ->
-                                    Log.e(
-                                        "Dashboard",
-                                        "Failed to rename sensor",
-                                        exception
-                                    )
-                                }
-                            )
+                    livestreamUrl = livestreamUrl,
+                    onClick = {
+                        onTerrariumClick(terrarium.id)
+                    },
+                    onDeleteClick = {
+                        if (terrariumSensors.isNotEmpty()) {
+                            showSensorWarningDialog = true
+                        } else {
+                            terrariumToDelete = terrarium
                         }
-                    )
-                }
-
-                // DELETE CONFIRMATION DIALOG
-
-                // SENSOR WARNING DIALOG
-
-                if (showSensorWarning) {
-                    AlertDialog(
-                        onDismissRequest = {
-                            showSensorWarning = false
-                        },
-                        title = {
-                            Text("Sensors Still Connected")
-                        },
-                        text = {
-                            Text(
-                                "This terrarium still has sensors registered to it. " +
-                                        "Please deregister and remove all sensors before deleting the terrarium."
-                            )
-                        },
-                        confirmButton = {
-                            TextButton(
-                                onClick = {
-                                    showSensorWarning = false
-                                }
-                            ) {
-                                Text("OK")
+                    },
+                    onRenameSensor = { sensorId, newName ->
+                        sensorRepository.renameSensor(
+                            terrariumId = terrarium.id,
+                            sensorId = sensorId,
+                            newName = newName,
+                            onError = { exception ->
+                                Log.e(
+                                    "Dashboard",
+                                    "Failed to rename sensor",
+                                    exception
+                                )
                             }
-                        }
-                    )
-                }
-
-                if (showDeleteConfirmation) {
-                    AlertDialog(
-                        onDismissRequest = {
-                            if (!isDeleting) {
-                                showDeleteConfirmation = false
-                            }
-                        },
-                        title = {
-                            Text("Delete Terrarium")
-                        },
-                        text = {
-                            Text(
-                                "Are you sure you want to delete \"${terrarium.name}\"? " +
-                                        "This action cannot be undone."
-                            )
-                        },
-                        confirmButton = {
-                            TextButton(
-                                enabled = !isDeleting,
-                                onClick = {
-                                    isDeleting = true
-
-                                    terrariumRepository.deleteTerrarium(
-                                        terrariumId = terrarium.id,
-                                        onSuccess = {
-                                            isDeleting = false
-                                            showDeleteConfirmation = false
-                                        },
-                                        onError = { exception ->
-                                            isDeleting = false
-                                            errorMessage = exception.message
-                                                ?: "Failed to delete terrarium."
-                                            showDeleteConfirmation = false
-                                        }
-                                    )
-                                }
-                            ) {
-                                if (isDeleting) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(18.dp),
-                                        strokeWidth = 2.dp
-                                    )
-                                } else {
-                                    Text(
-                                        "Delete",
-                                        color = MaterialTheme.colorScheme.error
-                                    )
-                                }
-                            }
-                        },
-                        dismissButton = {
-                            TextButton(
-                                enabled = !isDeleting,
-                                onClick = {
-                                    showDeleteConfirmation = false
-                                }
-                            ) {
-                                Text("Cancel")
-                            }
-                        }
-                    )
-                }
+                        )
+                    }
+                )
             }
         }
+    }
+
+    // SENSOR WARNING DIALOG
+
+    if (showSensorWarningDialog) {
+        AlertDialog(
+            onDismissRequest = {
+                showSensorWarningDialog = false
+            },
+            title = {
+                Text("Sensors Still Connected")
+            },
+            text = {
+                Text(
+                    "This terrarium still has sensors registered to it. " +
+                            "Please deregister and remove all sensors before deleting the terrarium."
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showSensorWarningDialog = false
+                    }
+                ) {
+                    Text("OK")
+                }
+            }
+        )
+    }
+
+    // DELETE CONFIRMATION DIALOG
+
+    terrariumToDelete?.let { terrarium ->
+        AlertDialog(
+            onDismissRequest = {
+                if (!isDeletingTerrarium) {
+                    terrariumToDelete = null
+                }
+            },
+            title = {
+                Text("Delete Terrarium")
+            },
+            text = {
+                Text(
+                    "Are you sure you want to delete \"${terrarium.name}\"? " +
+                            "This action cannot be undone."
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !isDeletingTerrarium,
+                    onClick = {
+                        isDeletingTerrarium = true
+
+                        terrariumRepository.deleteTerrarium(
+                            terrariumId = terrarium.id,
+                            onSuccess = {
+                                isDeletingTerrarium = false
+                                terrariumToDelete = null
+                            },
+                            onError = { exception ->
+                                isDeletingTerrarium = false
+                                errorMessage = exception.message
+                                    ?: "Failed to delete terrarium."
+                                terrariumToDelete = null
+                            }
+                        )
+                    }
+                ) {
+                    if (isDeletingTerrarium) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp
+                        )
+                    } else {
+                        Text(
+                            "Delete",
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !isDeletingTerrarium,
+                    onClick = {
+                        terrariumToDelete = null
+                    }
+                ) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 
     // ---------------------------------------------------------

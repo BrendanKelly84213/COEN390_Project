@@ -3,7 +3,6 @@ package com.example.frontend.screens
 import android.os.Build
 import android.util.Log
 import android.widget.NumberPicker
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -88,6 +87,9 @@ fun TerrariumScreen(
 
     var deviceToMove by remember { mutableStateOf<TerrariumDevice?>(null) }
     var sensorToMove by remember { mutableStateOf<SensorReading?>(null) }
+    var deviceToRemove by remember { mutableStateOf<TerrariumDevice?>(null) }
+    var sensorToRemove by remember { mutableStateOf<SensorReading?>(null) }
+    var isRemovingItem by remember { mutableStateOf(false) }
     var isMovingHardware by remember { mutableStateOf(false) }
     var moveError by remember { mutableStateOf<String?>(null) }
 
@@ -139,9 +141,10 @@ fun TerrariumScreen(
     DisposableEffect(sensorRepository, terrariumId) {
         var listener: ListenerRegistration? = null
         if (sensorRepository != null) {
-            listener = sensorRepository.listenToLatest(
+            listener = sensorRepository.listenToTerrariumSensors(
+                terrariumId = terrariumId,
                 onUpdate = { readings ->
-                    sensors = readings.filter { it.terrariumId == terrariumId }
+                    sensors = readings
                 },
                 onError = { exception ->
                     errorMessage = exception.message ?: "Unable to retrieve sensors."
@@ -164,21 +167,26 @@ fun TerrariumScreen(
         onDispose { listener?.remove() }
     }
 
-    DisposableEffect(sensorRepository) {
-        val listener = sensorRepository?.listenToSupportedSensors(
-            onUpdate = { models ->
-                supportedSensorModels = models
-                isLoadingSupportedSensors = false
-            },
-            onError = { exception ->
-                isLoadingSupportedSensors = false
-                Log.w("TerrariumScreen", "Unable to load supported_sensors", exception)
-            }
-        )
-        if (sensorRepository == null) {
+    // Only observe supported_sensors while the Add Sensor dialog is open.
+    DisposableEffect(sensorRepository, showAddSensorDialog) {
+        if (!showAddSensorDialog) {
+            onDispose {}
+        } else if (sensorRepository == null) {
             isLoadingSupportedSensors = false
+            onDispose {}
+        } else {
+            val listener = sensorRepository.listenToSupportedSensors(
+                onUpdate = { models ->
+                    supportedSensorModels = models
+                    isLoadingSupportedSensors = false
+                },
+                onError = { exception ->
+                    isLoadingSupportedSensors = false
+                    Log.w("TerrariumScreen", "Unable to load supported_sensors", exception)
+                }
+            )
+            onDispose { listener.remove() }
         }
-        onDispose { listener?.remove() }
     }
 
     DisposableEffect(deviceRepository, terrariumId) {
@@ -204,25 +212,34 @@ fun TerrariumScreen(
         onDispose { listener.remove() }
     }
 
-    val devicesWithStates = assignedDevices.map { device ->
-        val physicalOutlet = availableOutlets.firstOrNull { it.id == device.id }
-        device.copy(
-            actualState = physicalOutlet?.actualState ?: false,
-            desiredState = physicalOutlet?.desiredState ?: false
-        )
+    val devicesWithStates = remember(assignedDevices, availableOutlets) {
+        val outletsById = availableOutlets.associateBy { it.id }
+        assignedDevices.map { device ->
+            val physicalOutlet = outletsById[device.id]
+            device.copy(
+                actualState = physicalOutlet?.actualState ?: false,
+                desiredState = physicalOutlet?.desiredState ?: false
+            )
+        }
     }
 
-    val unassignedSensors = availableSensors.filter { it.assignedTerrariumId.isBlank() }
-    val sensorsAssignedToTerrarium =
+    val unassignedSensors = remember(availableSensors) {
+        availableSensors.filter { it.assignedTerrariumId.isBlank() }
+    }
+    val sensorsAssignedToTerrarium = remember(availableSensors, terrariumId) {
         availableSensors.filter { it.assignedTerrariumId == terrariumId }
-    val unassignedOutlets =
+    }
+    val unassignedOutlets = remember(availableOutlets) {
         availableOutlets.filter { it.switchable && it.assignedTerrariumId.isBlank() }
+    }
 
-    val wallOutletsCount =
-        availableOutlets.count { it.switchable && it.powerSource == "WALL" }
-    val lowPowerOutletsCount =
-        availableOutlets.count { it.switchable && it.powerSource == "LOW_POWER" }
-    val hasOpenOutletSlot = wallOutletsCount < 4 || lowPowerOutletsCount < 4
+    val hasOpenOutletSlot = remember(availableOutlets) {
+        val wallOutletsCount =
+            availableOutlets.count { it.switchable && it.powerSource == "WALL" }
+        val lowPowerOutletsCount =
+            availableOutlets.count { it.switchable && it.powerSource == "LOW_POWER" }
+        wallOutletsCount < 4 || lowPowerOutletsCount < 4
+    }
     val canAddDevice = (hasOpenOutletSlot || unassignedOutlets.isNotEmpty()) && !isAddingDevice
 
     val hasOpenSensorSlot = availableSensors.size < 16
@@ -246,7 +263,7 @@ fun TerrariumScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            item {
+            item(key = "title", contentType = "title") {
                 Text(
                     text = terrariumName,
                     style = MaterialTheme.typography.headlineMedium
@@ -254,7 +271,7 @@ fun TerrariumScreen(
             }
 
             if (terrarium != null && terrarium?.deviceId.isNullOrBlank()) {
-                item {
+                item(key = "no_controller_banner", contentType = "warning_banner") {
                     Card(
                         modifier = Modifier.fillMaxWidth(),
                         colors = CardDefaults.cardColors(
@@ -289,7 +306,7 @@ fun TerrariumScreen(
                 }
             }
 
-            item {
+            item(key = "livestream", contentType = "livestream") {
                 val assignedCamera = cameraState.assignmentForTerrarium(terrariumId)
                 val liveStreamUrl = cameraState.hlsUrlForTerrarium(terrariumId)
                 val slotsUsedByOthers = cameraState.slots.values.count {
@@ -396,7 +413,7 @@ fun TerrariumScreen(
                 }
             }
 
-            item {
+            item(key = "devices_header", contentType = "section_header") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -420,7 +437,7 @@ fun TerrariumScreen(
             }
 
             if (devicesWithStates.isEmpty()) {
-                item {
+                item(key = "empty_devices", contentType = "empty_state") {
                     Text(
                         if (!canAddDevice) {
                             "No devices are assigned to this terrarium, and all physical outlet ports are currently in use."
@@ -432,12 +449,11 @@ fun TerrariumScreen(
                 }
             }
 
-            items(devicesWithStates, key = { it.id }) { device ->
-                var showRemoveConfirmation by remember(device.id) {
-                    mutableStateOf(false)
-                }
-                var isRemoving by remember(device.id) { mutableStateOf(false) }
-
+            items(
+                items = devicesWithStates,
+                key = { "device_${it.id}" },
+                contentType = { "device_card" }
+            ) { device ->
                 DeviceStatusCard(
                     device = device,
                     sensors = sensorsAssignedToTerrarium,
@@ -502,108 +518,13 @@ fun TerrariumScreen(
                         moveError = null
                         deviceToMove = device
                     },
-                    onRemoveClick = { showRemoveConfirmation = true }
+                    onRemoveClick = {
+                        deviceToRemove = device
+                    }
                 )
-
-                if (showRemoveConfirmation) {
-                    val isCurrentlyOn = device.actualState || device.desiredState
-                    AlertDialog(
-                        onDismissRequest = {
-                            if (!isRemoving) showRemoveConfirmation = false
-                        },
-                        title = { Text("Unassign Device") },
-                        text = {
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Text(
-                                    "Unassign \"${device.name.ifBlank { device.id }}\" from this terrarium? " +
-                                            "It will stay wired to your controller box so you can assign it to another terrarium later."
-                                )
-                                HorizontalDivider()
-                                TextButton(
-                                    enabled = !isRemoving && !isCurrentlyOn,
-                                    contentPadding = PaddingValues(0.dp),
-                                    onClick = {
-                                        isRemoving = true
-                                        deviceRepository.deletePhysicalOutlet(
-                                            outletId = device.id,
-                                            onSuccess = {
-                                                isRemoving = false
-                                                showRemoveConfirmation = false
-                                                errorMessage = null
-                                            },
-                                            onError = { exception ->
-                                                isRemoving = false
-                                                showRemoveConfirmation = false
-                                                errorMessage = exception.message
-                                                    ?: "Unable to delete physical device."
-                                            }
-                                        )
-                                    }
-                                ) {
-                                    Text(
-                                        "Or delete permanently from controller",
-                                        color = if (isCurrentlyOn) {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        } else {
-                                            MaterialTheme.colorScheme.error
-                                        },
-                                        style = MaterialTheme.typography.bodySmall
-                                    )
-                                }
-                                if (isCurrentlyOn) {
-                                    Text(
-                                        "Turn this device OFF first if you want to delete it permanently.",
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        style = MaterialTheme.typography.bodySmall
-                                    )
-                                }
-                            }
-                        },
-                        confirmButton = {
-                            TextButton(
-                                enabled = !isRemoving,
-                                onClick = {
-                                    isRemoving = true
-                                    deviceRepository.unassignOutlet(
-                                        terrariumId = terrariumId,
-                                        outletId = device.id,
-                                        onSuccess = {
-                                            isRemoving = false
-                                            showRemoveConfirmation = false
-                                            errorMessage = null
-                                        },
-                                        onError = { exception ->
-                                            isRemoving = false
-                                            showRemoveConfirmation = false
-                                            errorMessage = exception.message
-                                                ?: "Unable to unassign device from terrarium."
-                                        }
-                                    )
-                                }
-                            ) {
-                                if (isRemoving) {
-                                    CircularProgressIndicator(
-                                        Modifier.size(18.dp),
-                                        strokeWidth = 2.dp
-                                    )
-                                } else {
-                                    Text("Unassign", color = MaterialTheme.colorScheme.primary)
-                                }
-                            }
-                        },
-                        dismissButton = {
-                            TextButton(
-                                enabled = !isRemoving,
-                                onClick = { showRemoveConfirmation = false }
-                            ) {
-                                Text("Cancel")
-                            }
-                        }
-                    )
-                }
             }
 
-            item {
+            item(key = "sensors_header", contentType = "section_header") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -627,7 +548,7 @@ fun TerrariumScreen(
             }
 
             if (errorMessage != null) {
-                item {
+                item(key = "error_message", contentType = "error_text") {
                     Text(
                         errorMessage ?: "",
                         color = MaterialTheme.colorScheme.error
@@ -636,7 +557,7 @@ fun TerrariumScreen(
             }
 
             if (sensors.isEmpty() && errorMessage == null) {
-                item {
+                item(key = "empty_sensors", contentType = "empty_state") {
                     Text(
                         if (!canAddSensor) {
                             "No sensors are assigned to this terrarium, and all physical sensor ports are currently in use."
@@ -647,12 +568,11 @@ fun TerrariumScreen(
                 }
             }
 
-            items(sensors, key = { it.id }) { sensor ->
-                var showRemoveConfirmation by remember(sensor.id) {
-                    mutableStateOf(false)
-                }
-                var isRemoving by remember(sensor.id) { mutableStateOf(false) }
-
+            items(
+                items = sensors,
+                key = { "sensor_${it.id}" },
+                contentType = { "sensor_card" }
+            ) { sensor ->
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     onClick = { onSensorClick(sensor.id, terrariumId) },
@@ -689,7 +609,7 @@ fun TerrariumScreen(
                                 )
                             }
                             IconButton(
-                                onClick = { showRemoveConfirmation = true },
+                                onClick = { sensorToRemove = sensor },
                                 modifier = Modifier.size(30.dp)
                             ) {
                                 Icon(
@@ -715,111 +635,216 @@ fun TerrariumScreen(
                             )
                         }
                         Text(
-                            "Address: ${sensor.address} | Bus: ${sensor.busNum}",
+                            buildString {
+                                append(sensor.functionLabel)
+                                if (sensor.model.isNotBlank() &&
+                                    !sensor.model.equals(sensor.functionLabel, ignoreCase = true)
+                                ) {
+                                    append(" • ")
+                                    append(sensor.model)
+                                }
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
-
-                if (showRemoveConfirmation) {
-                    AlertDialog(
-                        onDismissRequest = {
-                            if (!isRemoving) showRemoveConfirmation = false
-                        },
-                        title = { Text("Unassign Sensor") },
-                        text = {
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Text(
-                                    "Unassign \"${sensor.displayName.ifBlank { sensor.id }}\" from this terrarium? " +
-                                            "It will stay wired to your controller box so you can assign it to another terrarium later."
-                                )
-                                HorizontalDivider()
-                                TextButton(
-                                    enabled = !isRemoving,
-                                    contentPadding = PaddingValues(0.dp),
-                                    onClick = {
-                                        isRemoving = true
-                                        if (sensorRepository != null) {
-                                            sensorRepository.deletePhysicalSensor(
-                                                sensorId = sensor.id,
-                                                onSuccess = {
-                                                    isRemoving = false
-                                                    showRemoveConfirmation = false
-                                                    errorMessage = null
-                                                },
-                                                onError = { exception ->
-                                                    isRemoving = false
-                                                    showRemoveConfirmation = false
-                                                    errorMessage = exception.message
-                                                        ?: "Failed to delete physical sensor."
-                                                }
-                                            )
-                                        } else {
-                                            isRemoving = false
-                                            showRemoveConfirmation = false
-                                            errorMessage = "Unable to connect to Firestore."
-                                        }
-                                    }
-                                ) {
-                                    Text(
-                                        "Or delete permanently from controller",
-                                        color = MaterialTheme.colorScheme.error,
-                                        style = MaterialTheme.typography.bodySmall
-                                    )
-                                }
-                            }
-                        },
-                        confirmButton = {
-                            TextButton(
-                                enabled = !isRemoving,
-                                onClick = {
-                                    isRemoving = true
-                                    if (sensorRepository != null) {
-                                        sensorRepository.removeSensorFromTerrarium(
-                                            terrariumId = terrariumId,
-                                            sensorId = sensor.id,
-                                            onSuccess = {
-                                                isRemoving = false
-                                                showRemoveConfirmation = false
-                                                errorMessage = null
-                                            },
-                                            onError = { exception ->
-                                                isRemoving = false
-                                                showRemoveConfirmation = false
-                                                errorMessage = exception.message
-                                                    ?: "Failed to unassign sensor."
-                                            }
-                                        )
-                                    } else {
-                                        isRemoving = false
-                                        showRemoveConfirmation = false
-                                        errorMessage = "Unable to connect to Firestore."
-                                    }
-                                }
-                            ) {
-                                if (isRemoving) {
-                                    CircularProgressIndicator(
-                                        Modifier.size(18.dp),
-                                        strokeWidth = 2.dp
-                                    )
-                                } else {
-                                    Text("Unassign", color = MaterialTheme.colorScheme.primary)
-                                }
-                            }
-                        },
-                        dismissButton = {
-                            TextButton(
-                                enabled = !isRemoving,
-                                onClick = { showRemoveConfirmation = false }
-                            ) {
-                                Text("Cancel")
-                            }
-                        }
-                    )
-                }
             }
         }
+    }
+
+    deviceToRemove?.let { device ->
+        val isCurrentlyOn = device.actualState || device.desiredState
+        AlertDialog(
+            onDismissRequest = {
+                if (!isRemovingItem) deviceToRemove = null
+            },
+            title = { Text("Unassign Device") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "Unassign \"${device.name.ifBlank { device.id }}\" from this terrarium? " +
+                                "It will stay wired to your controller box so you can assign it to another terrarium later."
+                    )
+                    HorizontalDivider()
+                    TextButton(
+                        enabled = !isRemovingItem && !isCurrentlyOn,
+                        contentPadding = PaddingValues(0.dp),
+                        onClick = {
+                            isRemovingItem = true
+                            deviceRepository.deletePhysicalOutlet(
+                                outletId = device.id,
+                                onSuccess = {
+                                    isRemovingItem = false
+                                    deviceToRemove = null
+                                    errorMessage = null
+                                },
+                                onError = { exception ->
+                                    isRemovingItem = false
+                                    deviceToRemove = null
+                                    errorMessage = exception.message
+                                        ?: "Unable to delete physical device."
+                                }
+                            )
+                        }
+                    ) {
+                        Text(
+                            "Or delete permanently from controller",
+                            color = if (isCurrentlyOn) {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            } else {
+                                MaterialTheme.colorScheme.error
+                            },
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                    if (isCurrentlyOn) {
+                        Text(
+                            "Turn this device OFF first if you want to delete it permanently.",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !isRemovingItem,
+                    onClick = {
+                        isRemovingItem = true
+                        deviceRepository.unassignOutlet(
+                            terrariumId = terrariumId,
+                            outletId = device.id,
+                            onSuccess = {
+                                isRemovingItem = false
+                                deviceToRemove = null
+                                errorMessage = null
+                            },
+                            onError = { exception ->
+                                isRemovingItem = false
+                                deviceToRemove = null
+                                errorMessage = exception.message
+                                    ?: "Unable to unassign device from terrarium."
+                            }
+                        )
+                    }
+                ) {
+                    if (isRemovingItem) {
+                        CircularProgressIndicator(
+                            Modifier.size(18.dp),
+                            strokeWidth = 2.dp
+                        )
+                    } else {
+                        Text("Unassign", color = MaterialTheme.colorScheme.primary)
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !isRemovingItem,
+                    onClick = { deviceToRemove = null }
+                ) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    sensorToRemove?.let { sensor ->
+        AlertDialog(
+            onDismissRequest = {
+                if (!isRemovingItem) sensorToRemove = null
+            },
+            title = { Text("Unassign Sensor") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "Unassign \"${sensor.displayName.ifBlank { sensor.id }}\" from this terrarium? " +
+                                "It will stay wired to your controller box so you can assign it to another terrarium later."
+                    )
+                    HorizontalDivider()
+                    TextButton(
+                        enabled = !isRemovingItem,
+                        contentPadding = PaddingValues(0.dp),
+                        onClick = {
+                            isRemovingItem = true
+                            if (sensorRepository != null) {
+                                sensorRepository.deletePhysicalSensor(
+                                    sensorId = sensor.id,
+                                    onSuccess = {
+                                        isRemovingItem = false
+                                        sensorToRemove = null
+                                        errorMessage = null
+                                    },
+                                    onError = { exception ->
+                                        isRemovingItem = false
+                                        sensorToRemove = null
+                                        errorMessage = exception.message
+                                            ?: "Failed to delete physical sensor."
+                                    }
+                                )
+                            } else {
+                                isRemovingItem = false
+                                sensorToRemove = null
+                                errorMessage = "Unable to connect to Firestore."
+                            }
+                        }
+                    ) {
+                        Text(
+                            "Or delete permanently from controller",
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !isRemovingItem,
+                    onClick = {
+                        isRemovingItem = true
+                        if (sensorRepository != null) {
+                            sensorRepository.removeSensorFromTerrarium(
+                                terrariumId = terrariumId,
+                                sensorId = sensor.id,
+                                onSuccess = {
+                                    isRemovingItem = false
+                                    sensorToRemove = null
+                                    errorMessage = null
+                                },
+                                onError = { exception ->
+                                    isRemovingItem = false
+                                    sensorToRemove = null
+                                    errorMessage = exception.message
+                                        ?: "Failed to unassign sensor."
+                                }
+                            )
+                        } else {
+                            isRemovingItem = false
+                            sensorToRemove = null
+                            errorMessage = "Unable to connect to Firestore."
+                        }
+                    }
+                ) {
+                    if (isRemovingItem) {
+                        CircularProgressIndicator(
+                            Modifier.size(18.dp),
+                            strokeWidth = 2.dp
+                        )
+                    } else {
+                        Text("Unassign", color = MaterialTheme.colorScheme.primary)
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !isRemovingItem,
+                    onClick = { sensorToRemove = null }
+                ) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 
     if (showAddSensorDialog) {
@@ -836,7 +861,7 @@ fun TerrariumScreen(
                 showAddSensorDialog = false
                 addSensorError = null
             },
-            onAddNew = { model, displayName, column, row, i2cAddress, sensorType ->
+            onAddNew = { model, displayName, column, row, i2cAddress, sensorType, sensorFunction ->
                 if (sensorRepository == null) {
                     addSensorError = "Sensor repository is unavailable."
                 } else {
@@ -850,6 +875,7 @@ fun TerrariumScreen(
                         row = row,
                         i2cAddress = i2cAddress,
                         sensorType = sensorType,
+                        sensorFunction = sensorFunction,
                         onSuccess = {
                             isAddingSensor = false
                             showAddSensorDialog = false
@@ -1041,7 +1067,7 @@ fun TerrariumScreen(
     deviceToMove?.let { device ->
         TerrariumAssignmentDialog(
             itemName = device.name.ifBlank { device.id },
-            itemSubtitle = "${device.type.ifBlank { "Device" }} • GPIO ${device.gpio}",
+            itemSubtitle = device.type.ifBlank { "Device" },
             currentTerrariumId = terrariumId,
             terrariums = allTerrariums,
             isSubmitting = isMovingHardware,
@@ -1092,7 +1118,15 @@ fun TerrariumScreen(
     sensorToMove?.let { sensor ->
         TerrariumAssignmentDialog(
             itemName = sensor.displayName.ifBlank { sensor.id },
-            itemSubtitle = "Bus ${sensor.busNum} (${sensor.address})",
+            itemSubtitle = buildString {
+                append(sensor.functionLabel)
+                if (sensor.model.isNotBlank() &&
+                    !sensor.model.equals(sensor.functionLabel, ignoreCase = true)
+                ) {
+                    append(" • ")
+                    append(sensor.model)
+                }
+            },
             currentTerrariumId = terrariumId,
             terrariums = allTerrariums,
             isSubmitting = isMovingHardware,
@@ -1149,6 +1183,12 @@ fun TerrariumScreen(
     }
 }
 
+private val MODE_SWITCH_OPTIONS = listOf(
+    OutletControlMode.OFF to "OFF",
+    OutletControlMode.ON to "ON",
+    OutletControlMode.AUTO to "AUTO"
+)
+
 @Composable
 private fun ThreePositionModeSwitch(
     selectedMode: OutletControlMode,
@@ -1157,11 +1197,8 @@ private fun ThreePositionModeSwitch(
     modifier: Modifier = Modifier,
     onAutoUnavailableClick: () -> Unit = {}
 ) {
-    val options = listOf(
-        OutletControlMode.OFF to "OFF",
-        OutletControlMode.ON to "ON",
-        OutletControlMode.AUTO to "AUTO"
-    )
+    val extraColors = LocalAppColors.current
+    val onSurface = MaterialTheme.colorScheme.onSurface
 
     Row(
         modifier = modifier
@@ -1174,30 +1211,22 @@ private fun ThreePositionModeSwitch(
         horizontalArrangement = Arrangement.spacedBy(3.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        options.forEach { (mode, label) ->
+        MODE_SWITCH_OPTIONS.forEach { (mode, label) ->
             val isSelected = selectedMode == mode
             val isModeEnabled = mode != OutletControlMode.AUTO || autoEnabled
 
-            val targetBgColor = when {
+            val bgColor = when {
                 !isSelected -> Color.Transparent
                 mode == OutletControlMode.OFF -> Color(0xFF546E7A)
                 mode == OutletControlMode.ON -> Color(0xFF2E7D32)
-                else -> LocalAppColors.current.actionButton
+                else -> extraColors.actionButton
             }
-            val bgColor by animateColorAsState(
-                targetValue = targetBgColor,
-                label = "modeSwitchBg_$label"
-            )
 
-            val targetTextColor = when {
+            val textColor = when {
                 isSelected -> Color.White
-                !isModeEnabled -> LocalAppColors.current.disabledContent
-                else -> MaterialTheme.colorScheme.onSurface
+                !isModeEnabled -> extraColors.disabledContent
+                else -> onSurface
             }
-            val textColor by animateColorAsState(
-                targetValue = targetTextColor,
-                label = "modeSwitchText_$label"
-            )
 
             Box(
                 modifier = Modifier
@@ -1232,6 +1261,10 @@ private fun WheelTimePicker(
     onTimeChange: (Int, Int) -> Unit
 ) {
     val textColorArgb = MaterialTheme.colorScheme.onSurface.toArgb()
+    val currentHour by rememberUpdatedState(hour)
+    val currentMinute by rememberUpdatedState(minute)
+    val currentOnTimeChange by rememberUpdatedState(onTimeChange)
+
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.Center,
@@ -1251,7 +1284,7 @@ private fun WheelTimePicker(
                     }
                     setFormatter { value -> "%02d".format(value) }
                     setOnValueChangedListener { _, _, newValue ->
-                        onTimeChange(newValue, minute)
+                        currentOnTimeChange(newValue, currentMinute)
                     }
                 }
             },
@@ -1260,9 +1293,6 @@ private fun WheelTimePicker(
                     picker.textColor = textColorArgb
                 }
                 if (picker.value != hour) picker.value = hour
-                picker.setOnValueChangedListener { _, _, newValue ->
-                    onTimeChange(newValue, minute)
-                }
             }
         )
         Text(":", style = MaterialTheme.typography.titleLarge)
@@ -1280,7 +1310,7 @@ private fun WheelTimePicker(
                     }
                     setFormatter { value -> "%02d".format(value) }
                     setOnValueChangedListener { _, _, newValue ->
-                        onTimeChange(hour, newValue)
+                        currentOnTimeChange(currentHour, newValue)
                     }
                 }
             },
@@ -1289,9 +1319,6 @@ private fun WheelTimePicker(
                     picker.textColor = textColorArgb
                 }
                 if (picker.value != minute) picker.value = minute
-                picker.setOnValueChangedListener { _, _, newValue ->
-                    onTimeChange(hour, newValue)
-                }
             }
         )
     }
@@ -1310,25 +1337,25 @@ private fun DeviceStatusCard(
 ) {
     var expanded by remember(device.id) { mutableStateOf(false) }
     var sensorMenuExpanded by remember(device.id) { mutableStateOf(false) }
-    var lowText by remember(device.id) {
+    var lowText by remember(device.id, device.sensorThresholdLow) {
         mutableStateOf(device.sensorThresholdLow.toString())
     }
-    var highText by remember(device.id) {
+    var highText by remember(device.id, device.sensorThresholdHigh) {
         mutableStateOf(device.sensorThresholdHigh.toString())
     }
     var rangeError by remember(device.id) { mutableStateOf<String?>(null) }
     var modeHint by remember(device.id) { mutableStateOf<String?>(null) }
 
-    var powerOnHour by remember(device.id) {
+    var powerOnHour by remember(device.id, device.powerOnTime) {
         mutableIntStateOf((device.powerOnTime / 100).coerceIn(0, 23))
     }
-    var powerOnMinute by remember(device.id) {
+    var powerOnMinute by remember(device.id, device.powerOnTime) {
         mutableIntStateOf((device.powerOnTime % 100).coerceIn(0, 59))
     }
-    var powerOffHour by remember(device.id) {
+    var powerOffHour by remember(device.id, device.powerOffTime) {
         mutableIntStateOf((device.powerOffTime / 100).coerceIn(0, 23))
     }
-    var powerOffMinute by remember(device.id) {
+    var powerOffMinute by remember(device.id, device.powerOffTime) {
         mutableIntStateOf((device.powerOffTime % 100).coerceIn(0, 59))
     }
     var scheduleSavedMessage by remember(device.id) { mutableStateOf(false) }
@@ -1337,44 +1364,32 @@ private fun DeviceStatusCard(
     var lowLimitWarning by remember(device.id) { mutableStateOf(false) }
     var highLimitWarning by remember(device.id) { mutableStateOf(false) }
 
-    LaunchedEffect(lowLimitWarning) {
-        if (lowLimitWarning) {
+    if (lowLimitWarning) {
+        LaunchedEffect(Unit) {
             delay(2000)
             lowLimitWarning = false
         }
     }
 
-    LaunchedEffect(highLimitWarning) {
-        if (highLimitWarning) {
+    if (highLimitWarning) {
+        LaunchedEffect(Unit) {
             delay(2000)
             highLimitWarning = false
         }
     }
 
-    LaunchedEffect(modeHint) {
-        if (modeHint != null) {
+    if (modeHint != null) {
+        LaunchedEffect(modeHint) {
             delay(3500)
             modeHint = null
         }
     }
 
-    LaunchedEffect(scheduleSavedMessage) {
-        if (scheduleSavedMessage) {
+    if (scheduleSavedMessage) {
+        LaunchedEffect(Unit) {
             delay(2000)
             scheduleSavedMessage = false
         }
-    }
-
-    LaunchedEffect(device.sensorThresholdLow, device.sensorThresholdHigh) {
-        lowText = device.sensorThresholdLow.toString()
-        highText = device.sensorThresholdHigh.toString()
-    }
-
-    LaunchedEffect(device.powerOnTime, device.powerOffTime) {
-        powerOnHour = (device.powerOnTime / 100).coerceIn(0, 23)
-        powerOnMinute = (device.powerOnTime % 100).coerceIn(0, 59)
-        powerOffHour = (device.powerOffTime / 100).coerceIn(0, 23)
-        powerOffMinute = (device.powerOffTime % 100).coerceIn(0, 59)
     }
 
     val selectedSensor = sensors.firstOrNull { it.id == device.sensorId }
@@ -1770,9 +1785,6 @@ private fun DeviceStatusCard(
                 HorizontalDivider()
                 Text("Device Specifications", style = MaterialTheme.typography.titleSmall)
                 Text("Outlet ID: ${device.id}", style = MaterialTheme.typography.bodySmall)
-                if (device.gpio >= 0) {
-                    Text("GPIO Pin: ${device.gpio}", style = MaterialTheme.typography.bodySmall)
-                }
                 Text(
                     "Actual state: ${if (device.actualState) "ON" else "OFF"}",
                     style = MaterialTheme.typography.bodySmall

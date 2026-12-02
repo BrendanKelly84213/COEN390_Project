@@ -13,8 +13,13 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 
+import android.util.Log
+import com.example.frontend.components.AppAlertsState
 import com.example.frontend.components.BottomBar
+import com.example.frontend.components.LocalAppAlerts
 import com.example.frontend.data.AuthRepository
+import com.example.frontend.data.SensorAlert
+import com.example.frontend.data.SensorRepository
 import com.example.frontend.screens.DashboardScreen
 import com.example.frontend.screens.TerrariumScreen
 import com.example.frontend.screens.SensorScreen
@@ -31,10 +36,14 @@ fun AppNavigation() {
 
     val navController = rememberNavController()
     val authRepository = remember { AuthRepository() }
+    val sensorRepository = remember { SensorRepository.create() }
 
     val firebaseAuth = remember {
         FirebaseAuth.getInstance()
     }
+    var signedInUid by remember { mutableStateOf(firebaseAuth.currentUser?.uid) }
+    var alertsEnabled by remember { mutableStateOf(true) }
+    var alerts by remember { mutableStateOf<List<SensorAlert>>(emptyList()) }
     var resetLoading by remember { mutableStateOf(false) }
     var resetError by remember { mutableStateOf<String?>(null) }
     var resetSuccess by remember { mutableStateOf<String?>(null) }
@@ -43,6 +52,7 @@ fun AppNavigation() {
     DisposableEffect(firebaseAuth, navController) {
 
         val authListener = FirebaseAuth.AuthStateListener { auth ->
+            signedInUid = auth.currentUser?.uid
 
             val destination = if (auth.currentUser != null) {
                 "dashboard"
@@ -63,6 +73,63 @@ fun AppNavigation() {
         onDispose {
             firebaseAuth.removeAuthStateListener(authListener)
         }
+    }
+
+    // Single app-wide alert preference listener while signed in.
+    DisposableEffect(sensorRepository, signedInUid) {
+        if (sensorRepository != null && !signedInUid.isNullOrBlank()) {
+            val preferenceListener = sensorRepository.listenToAlertPreference(
+                onUpdate = { enabled ->
+                    alertsEnabled = enabled
+                    if (!enabled) {
+                        alerts = emptyList()
+                    }
+                },
+                onError = { error ->
+                    Log.e("AppNavigation", "Failed to read alert preference", error)
+                }
+            )
+            onDispose { preferenceListener.remove() }
+        } else {
+            alertsEnabled = false
+            alerts = emptyList()
+            onDispose {}
+        }
+    }
+
+    // Single app-wide alerts listener shared across every TopBar.
+    DisposableEffect(sensorRepository, signedInUid, alertsEnabled) {
+        if (sensorRepository != null && !signedInUid.isNullOrBlank() && alertsEnabled) {
+            val alertListener = sensorRepository.listenToAlerts(
+                onUpdate = { updatedAlerts ->
+                    alerts = updatedAlerts
+                },
+                onError = { error ->
+                    Log.e("AppNavigation", "Failed to load alerts", error)
+                }
+            )
+            onDispose { alertListener.remove() }
+        } else {
+            alerts = emptyList()
+            onDispose {}
+        }
+    }
+
+    val appAlertsState = remember(alertsEnabled, alerts, sensorRepository) {
+        AppAlertsState(
+            alertsEnabled = alertsEnabled,
+            alerts = alerts,
+            onDismissAlert = { alert, onSuccess ->
+                sensorRepository?.deleteAlert(
+                    terrariumId = alert.terrariumId,
+                    alertId = alert.id,
+                    onSuccess = onSuccess,
+                    onError = { error ->
+                        Log.e("AppNavigation", "Failed to delete selected alert", error)
+                    }
+                )
+            }
+        )
     }
 
     // Wait for Firebase to determine authentication state.
@@ -90,6 +157,17 @@ fun AppNavigation() {
         }
     }
 
+    val navigateToTopLevelTab: (String) -> Unit = { route ->
+        navController.navigate(route) {
+            popUpTo("dashboard") {
+                saveState = true
+            }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
+
+    CompositionLocalProvider(LocalAppAlerts provides appAlertsState) {
     Scaffold(
         bottomBar = {
             if (showBottomBar) {
@@ -106,15 +184,11 @@ fun AppNavigation() {
                     },
 
                     onSetupClick = {
-                        navController.navigate("setup") {
-                            launchSingleTop = true
-                        }
+                        navigateToTopLevelTab("setup")
                     },
 
                     onSettingsClick = {
-                        navController.navigate("settings") {
-                            launchSingleTop = true
-                        }
+                        navigateToTopLevelTab("settings")
                     }
                 )
             }
@@ -369,15 +443,6 @@ fun AppNavigation() {
                 )
             }
 
-            composable("application_info") {
-                ApplicationInfoScreen(
-                    onBackClick = {
-                        navController.popBackStack()
-                    },
-                    onTerrariumClick = openTerrarium
-                )
-            }
-
             // SETTINGS
             composable("settings") {
                 SettingsScreen(
@@ -390,5 +455,6 @@ fun AppNavigation() {
                 )
             }
         }
+    }
     }
 }

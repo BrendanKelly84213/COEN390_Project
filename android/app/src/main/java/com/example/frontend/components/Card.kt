@@ -3,7 +3,6 @@ package com.example.frontend.components
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Thermostat
@@ -97,98 +96,116 @@ fun TerrariumCard(
             } else {
                 HorizontalDivider()
 
-                FlowRow(
+                val readingRows = remember(readings) { readings.chunked(2) }
+
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    maxItemsInEachRow = 2
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    readings.forEach { sensor ->
-                        Card(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxWidth(),
-                            shape = RoundedCornerShape(12.dp),
-                            colors = CardDefaults.cardColors(
-                                containerColor = MaterialTheme.colorScheme.surface
-                            )
+                    readingRows.forEach { rowSensors ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Column(
-                                modifier = Modifier.padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-
-                                // Sensor name and edit button
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = sensor.displayName.ifBlank {
-                                            "no-name"
-                                        },
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.weight(1f)
+                            rowSensors.forEach { sensor ->
+                                Card(
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = CardDefaults.cardColors(
+                                        containerColor = MaterialTheme.colorScheme.surface
                                     )
-
-                                    IconButton(
-                                        onClick = {
-                                            sensorToRename = sensor
-                                            editedName = sensor.displayName
-                                        },
-                                        modifier = Modifier.size(32.dp)
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Edit,
-                                            contentDescription = "Rename sensor",
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(18.dp)
+
+                                        // Sensor name and edit button
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = sensor.displayName.ifBlank {
+                                                    "no-name"
+                                                },
+                                                style = MaterialTheme.typography.titleMedium,
+                                                color = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.weight(1f)
+                                            )
+
+                                            IconButton(
+                                                onClick = {
+                                                    sensorToRename = sensor
+                                                    editedName = sensor.displayName
+                                                },
+                                                modifier = Modifier.size(32.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Edit,
+                                                    contentDescription = "Rename sensor",
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        }
+
+                                        Text(
+                                            text = sensor.functionLabel,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
+
+                                        if (sensor.model.isNotBlank() &&
+                                            !sensor.model.equals(sensor.functionLabel, ignoreCase = true)
+                                        ) {
+                                            Text(
+                                                text = sensor.model,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+
+                                        HorizontalDivider()
+
+                                        // Temperature
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Thermostat,
+                                                contentDescription = "Temperature",
+                                                tint = Color(0xFFD97706)
+                                            )
+
+                                            Text(
+                                                text = "%.1f°C".format(sensor.temperatureC),
+                                                style = MaterialTheme.typography.bodyMedium
+                                            )
+                                        }
+
+                                        // Humidity
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.WaterDrop,
+                                                contentDescription = "Humidity",
+                                                tint = Color(0xFF0284C7)
+                                            )
+
+                                            Text(
+                                                text = "%.1f%%".format(sensor.humidityPct),
+                                                style = MaterialTheme.typography.bodyMedium
+                                            )
+                                        }
                                     }
                                 }
-
-                                Text(
-                                    text = sensor.id,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-
-                                HorizontalDivider()
-
-                                // Temperature
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Thermostat,
-                                        contentDescription = "Temperature",
-                                        tint = Color(0xFFD97706)
-                                    )
-
-                                    Text(
-                                        text = "%.1f°C".format(sensor.temperatureC),
-                                        style = MaterialTheme.typography.bodyMedium
-                                    )
-                                }
-
-                                // Humidity
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.WaterDrop,
-                                        contentDescription = "Humidity",
-                                        tint = Color(0xFF0284C7)
-                                    )
-
-                                    Text(
-                                        text = "%.1f%%".format(sensor.humidityPct),
-                                        style = MaterialTheme.typography.bodyMedium
-                                    )
-                                }
+                            }
+                            if (rowSensors.size == 1) {
+                                Spacer(modifier = Modifier.weight(1f))
                             }
                         }
                     }

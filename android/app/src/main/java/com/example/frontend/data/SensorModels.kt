@@ -12,7 +12,12 @@ data class SensorReading(
     val humidityPct: Double,
     val recordedAt: Date?,
     val displayName: String = "",
-)
+    val model: String = "",
+    val function: String = "",
+) {
+    val functionLabel: String
+        get() = function.ifBlank { model.ifBlank { "Sensor" } }
+}
 
 /** One historical document stored at `sensors/{sensorId}/measurements/{id}`. */
 data class Measurement(
