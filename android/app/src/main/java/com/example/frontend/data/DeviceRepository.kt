@@ -29,6 +29,12 @@ data class AvailableOutlet(
 // OUTLET CONFIGURATION FOR A TERRARIUM
 // ---------------------------------------------------------
 
+enum class OutletControlMode {
+    OFF,
+    ON,
+    AUTO
+}
+
 data class TerrariumDevice(
     val id: String = "",
     val name: String = "",
@@ -196,6 +202,137 @@ class DeviceRepository(
             }
 
             transaction.set(outletReference, outletData)
+            outletId
+        }.addOnSuccessListener {
+            onSuccess()
+        }.addOnFailureListener { exception ->
+            onError(exception)
+        }
+    }
+
+    // ---------------------------------------------------------
+    // REGISTER AND ASSIGN A PHYSICAL DEVICE TO A TERRARIUM
+    // Atomically creates both the physical outlet inventory
+    // entry and the terrarium outlet configuration.
+    // ---------------------------------------------------------
+
+    fun addAndAssignOutlet(
+        terrariumId: String,
+        name: String,
+        type: String,
+        column: Int,
+        row: Int,
+        powerSource: String = "WALL",
+        onSuccess: () -> Unit = {},
+        onError: (Exception) -> Unit = {}
+    ) {
+        if (terrariumId.isBlank()) {
+            onError(IllegalArgumentException("Invalid terrarium ID."))
+            return
+        }
+
+        val uid = try {
+            currentUserId()
+        } catch (e: Exception) {
+            onError(e)
+            return
+        }
+
+        val trimmedName = name.trim()
+        if (trimmedName.isBlank()) {
+            onError(IllegalArgumentException("Enter a device name."))
+            return
+        }
+
+        if (type !in listOf("Heat", "Light", "Humidity")) {
+            onError(IllegalArgumentException("Select a valid device type."))
+            return
+        }
+
+        val validPosition = when (powerSource) {
+            "WALL" -> column in 1..2 && row in 0..1
+            "LOW_POWER" -> column in 1..4 && row == 0
+            else -> false
+        }
+
+        if (!validPosition) {
+            onError(IllegalArgumentException("Invalid physical outlet position."))
+            return
+        }
+
+        val outletId = "outlet_${column}_${row}"
+        val gpio = try {
+            gpioForOutlet(column, row, powerSource)
+        } catch (e: Exception) {
+            onError(e)
+            return
+        }
+
+        val terrariumReference = terrariumsCollection.document(terrariumId)
+        val inventoryReference = availableOutletsCollection().document(outletId)
+        val deviceReference = terrariumOutlets(terrariumId).document(outletId)
+
+        val inventoryData = hashMapOf(
+            "outlet_id" to outletId,
+            "name" to trimmedName,
+            "type" to type,
+            "switchable" to true,
+            "physical_column" to column,
+            "physical_row" to row,
+            "gpio" to gpio,
+            "powerSource" to powerSource,
+            "assigned_terrarium_id" to terrariumId,
+            "actualState" to false,
+            "desiredState" to false,
+            "userId" to uid,
+            "created_at" to FieldValue.serverTimestamp(),
+            "updated_at" to FieldValue.serverTimestamp()
+        )
+
+        val deviceData = mutableMapOf<String, Any>(
+            "outlet_id" to outletId,
+            "name" to trimmedName,
+            "terrariumId" to terrariumId,
+            "type" to type,
+            "gpio" to gpio,
+            "switchable" to true,
+            "controlModeAuto" to false,
+            "sensorId" to "",
+            "desiredState" to false,
+            "actualState" to false,
+            "userId" to uid,
+            "updated_at" to FieldValue.serverTimestamp()
+        )
+
+        if (type.equals("Light", ignoreCase = true)) {
+            deviceData["powerOnTime"] = 800
+            deviceData["powerOffTime"] = 2000
+        } else {
+            deviceData["sensorThresholdLow"] = 0.0
+            deviceData["sensorThresholdHigh"] = 0.0
+        }
+
+        firestore.runTransaction { transaction ->
+            val terrarium = transaction.get(terrariumReference)
+            val existingInventory = transaction.get(inventoryReference)
+            val existingDevice = transaction.get(deviceReference)
+
+            verifyTerrariumOwner(terrarium, uid)
+
+            if (existingInventory.exists()) {
+                throw IllegalStateException(
+                    "This physical outlet position is already registered."
+                )
+            }
+
+            if (existingDevice.exists()) {
+                throw IllegalStateException(
+                    "This device is already configured for this terrarium."
+                )
+            }
+
+            transaction.set(inventoryReference, inventoryData)
+            transaction.set(deviceReference, deviceData)
             outletId
         }.addOnSuccessListener {
             onSuccess()
@@ -600,9 +737,130 @@ class DeviceRepository(
                     "controlModeAuto" to controlModeAuto,
                     "powerOnTime" to powerOnTime,
                     "powerOffTime" to powerOffTime,
-                    "sensorId" to ""
+                    "sensorId" to "",
+                    "updated_at" to FieldValue.serverTimestamp()
                 )
             )
+            true
+        }.addOnFailureListener { exception ->
+            onError(exception)
+        }
+    }
+
+    // ---------------------------------------------------------
+    // SET 3-POSITION OUTLET CONTROL MODE (OFF / ON / AUTO)
+    // Atomically updates controlModeAuto and desiredState across
+    // both the terrarium outlet and physical outlet documents.
+    // ---------------------------------------------------------
+
+    fun setOutletControlMode(
+        terrariumId: String,
+        outletId: String,
+        mode: OutletControlMode,
+        onError: (Exception) -> Unit = {}
+    ) {
+        if (terrariumId.isBlank() || outletId.isBlank()) {
+            onError(IllegalArgumentException("Invalid device information."))
+            return
+        }
+
+        val uid = try {
+            currentUserId()
+        } catch (e: Exception) {
+            onError(e)
+            return
+        }
+
+        val inventoryReference =
+            availableOutletsCollection().document(outletId)
+
+        val terrariumReference = terrariumsCollection.document(terrariumId)
+        val deviceReference = terrariumOutlets(terrariumId).document(outletId)
+
+        firestore.runTransaction { transaction ->
+            val inventory = transaction.get(inventoryReference)
+            val terrarium = transaction.get(terrariumReference)
+            val device = transaction.get(deviceReference)
+
+            verifyTerrariumOwner(terrarium, uid)
+
+            if (!inventory.exists() || !device.exists()) {
+                throw IllegalStateException(
+                    "This device is no longer assigned to the terrarium."
+                )
+            }
+
+            if (inventory.getString("userId") != uid ||
+                device.getString("userId") != uid
+            ) {
+                throw IllegalStateException(
+                    "This device does not belong to your account."
+                )
+            }
+
+            val assignedTerrariumId =
+                inventory.getString("assigned_terrarium_id") ?: ""
+
+            if (assignedTerrariumId != terrariumId) {
+                throw IllegalStateException(
+                    "This physical outlet is not assigned to this terrarium."
+                )
+            }
+
+            if (inventory.getBoolean("switchable") != true) {
+                throw IllegalStateException("This outlet cannot be controlled.")
+            }
+
+            when (mode) {
+                OutletControlMode.AUTO -> {
+                    val type = device.getString("type") ?: ""
+                    val sensorId = device.getString("sensorId") ?: ""
+                    val isLight = type.equals("Light", ignoreCase = true)
+                    val supportsSensorRange =
+                        type.equals("Heat", ignoreCase = true) ||
+                            type.equals("Humidity", ignoreCase = true)
+
+                    if (!isLight && !supportsSensorRange) {
+                        throw IllegalStateException(
+                            "Automatic mode is not supported for this device type."
+                        )
+                    }
+
+                    if (supportsSensorRange && sensorId.isBlank()) {
+                        throw IllegalStateException(
+                            "Assign a sensor before enabling automatic control."
+                        )
+                    }
+
+                    transaction.update(
+                        deviceReference,
+                        mapOf(
+                            "controlModeAuto" to true,
+                            "updated_at" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+
+                OutletControlMode.OFF, OutletControlMode.ON -> {
+                    val desiredState = mode == OutletControlMode.ON
+                    transaction.update(
+                        inventoryReference,
+                        mapOf(
+                            "desiredState" to desiredState,
+                            "updated_at" to FieldValue.serverTimestamp()
+                        )
+                    )
+                    transaction.update(
+                        deviceReference,
+                        mapOf(
+                            "controlModeAuto" to false,
+                            "desiredState" to desiredState,
+                            "updated_at" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+            }
+
             true
         }.addOnFailureListener { exception ->
             onError(exception)
@@ -847,10 +1105,151 @@ class DeviceRepository(
                     inventoryReference,
                     mapOf(
                         "assigned_terrarium_id" to "",
-                        "desiredState" to false
+                        "desiredState" to false,
+                        "updated_at" to FieldValue.serverTimestamp()
                     )
                 )
             }
+
+            true
+        }.addOnSuccessListener {
+            onSuccess()
+        }.addOnFailureListener { exception ->
+            onError(exception)
+        }
+    }
+
+    // ---------------------------------------------------------
+    // MOVE OR ASSIGN A REGISTERED PHYSICAL OUTLET TO A TERRARIUM
+    // Atomically detaches from any previous terrarium and
+    // attaches to targetTerrariumId (resetting sensor link &
+    // auto mode for safety).
+    // ---------------------------------------------------------
+
+    fun moveOutletToTerrarium(
+        outletId: String,
+        targetTerrariumId: String,
+        onSuccess: () -> Unit = {},
+        onError: (Exception) -> Unit = {}
+    ) {
+        if (outletId.isBlank() || targetTerrariumId.isBlank()) {
+            onError(IllegalArgumentException("Invalid device or terrarium ID."))
+            return
+        }
+
+        val uid = try {
+            currentUserId()
+        } catch (e: Exception) {
+            onError(e)
+            return
+        }
+
+        val inventoryReference = availableOutletsCollection().document(outletId)
+        val targetTerrariumReference = terrariumsCollection.document(targetTerrariumId)
+        val targetDeviceReference = terrariumOutlets(targetTerrariumId).document(outletId)
+
+        firestore.runTransaction { transaction ->
+            val inventory = transaction.get(inventoryReference)
+            val targetTerrarium = transaction.get(targetTerrariumReference)
+            val existingTargetDevice = transaction.get(targetDeviceReference)
+
+            verifyTerrariumOwner(targetTerrarium, uid)
+
+            if (!inventory.exists()) {
+                throw IllegalStateException("The selected physical device does not exist.")
+            }
+
+            if (inventory.getString("userId") != uid) {
+                throw IllegalStateException("This physical device does not belong to your account.")
+            }
+
+            if (inventory.getBoolean("switchable") != true) {
+                throw IllegalStateException("This outlet cannot be controlled.")
+            }
+
+            val sourceTerrariumId = inventory.getString("assigned_terrarium_id") ?: ""
+            if (sourceTerrariumId == targetTerrariumId) {
+                throw IllegalStateException("This device is already assigned to that terrarium.")
+            }
+
+            val sourceTerrariumReference =
+                if (sourceTerrariumId.isNotBlank()) {
+                    terrariumsCollection.document(sourceTerrariumId)
+                } else {
+                    null
+                }
+            val sourceDeviceReference =
+                if (sourceTerrariumId.isNotBlank()) {
+                    terrariumOutlets(sourceTerrariumId).document(outletId)
+                } else {
+                    null
+                }
+
+            val sourceTerrarium = sourceTerrariumReference?.let { transaction.get(it) }
+            val sourceDevice = sourceDeviceReference?.let { transaction.get(it) }
+
+            if (sourceTerrarium != null && sourceTerrarium.exists()) {
+                verifyTerrariumOwner(sourceTerrarium, uid)
+            }
+
+            if (existingTargetDevice.exists()) {
+                throw IllegalStateException("This device is already configured for that terrarium.")
+            }
+
+            val registeredName = inventory.getString("name") ?: outletId
+            val registeredType = inventory.getString("type") ?: ""
+            if (registeredType.isBlank()) {
+                throw IllegalStateException("The registered device is missing its type.")
+            }
+
+            val physicalColumn = (inventory.get("physical_column") as? Number)?.toInt() ?: -1
+            val physicalRow = (inventory.get("physical_row") as? Number)?.toInt() ?: -1
+            val powerSource = inventory.getString("powerSource") ?: "WALL"
+            val gpio = gpioForOutlet(physicalColumn, physicalRow, powerSource)
+
+            val deviceData = mutableMapOf<String, Any>(
+                "outlet_id" to outletId,
+                "name" to registeredName,
+                "terrariumId" to targetTerrariumId,
+                "type" to registeredType,
+                "gpio" to gpio,
+                "switchable" to true,
+                "controlModeAuto" to false,
+                "sensorId" to "",
+                "desiredState" to false,
+                "actualState" to false,
+                "userId" to uid,
+                "updated_at" to FieldValue.serverTimestamp()
+            )
+
+            if (registeredType.equals("Light", ignoreCase = true)) {
+                val prevOn = (sourceDevice?.get("powerOnTime") as? Number)?.toInt() ?: 800
+                val prevOff = (sourceDevice?.get("powerOffTime") as? Number)?.toInt() ?: 2000
+                deviceData["powerOnTime"] = prevOn
+                deviceData["powerOffTime"] = prevOff
+            } else if (
+                registeredType.equals("Heat", ignoreCase = true) ||
+                registeredType.equals("Humidity", ignoreCase = true)
+            ) {
+                deviceData["sensorThresholdLow"] = 0.0
+                deviceData["sensorThresholdHigh"] = 0.0
+            } else {
+                throw IllegalStateException("This device type is not supported.")
+            }
+
+            if (sourceDeviceReference != null && sourceDevice?.exists() == true) {
+                transaction.delete(sourceDeviceReference)
+            }
+
+            transaction.set(targetDeviceReference, deviceData)
+            transaction.update(
+                inventoryReference,
+                mapOf(
+                    "assigned_terrarium_id" to targetTerrariumId,
+                    "desiredState" to false,
+                    "updated_at" to FieldValue.serverTimestamp()
+                )
+            )
 
             true
         }.addOnSuccessListener {

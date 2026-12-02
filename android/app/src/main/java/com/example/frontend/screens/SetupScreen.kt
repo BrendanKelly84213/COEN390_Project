@@ -1,8 +1,5 @@
 package com.example.frontend.screens
 
-import android.util.Log
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -17,7 +14,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.ui.draw.clip
+import androidx.compose.material.icons.filled.SwapHoriz
+import com.example.frontend.components.AddPhysicalDeviceDialog
+import com.example.frontend.components.AddSensorDialog
+import com.example.frontend.components.TerrariumAssignmentDialog
 import com.example.frontend.components.TopBar
 import com.example.frontend.data.AvailableOutlet
 import com.example.frontend.data.AvailableSensor
@@ -25,6 +25,7 @@ import com.example.frontend.data.ControllerRepository
 import com.example.frontend.data.DeviceRepository
 import com.example.frontend.data.PairedController
 import com.example.frontend.data.SensorRepository
+import com.example.frontend.data.SupportedSensorModel
 import com.example.frontend.data.Terrarium
 import com.example.frontend.data.TerrariumRepository
 
@@ -40,6 +41,10 @@ fun SetupScreen(
 ) {
     var sensors by remember {
         mutableStateOf<List<AvailableSensor>>(emptyList())
+    }
+
+    var supportedSensorModels by remember {
+        mutableStateOf<List<SupportedSensorModel>>(emptyList())
     }
 
     var terrariums by remember {
@@ -62,8 +67,17 @@ fun SetupScreen(
         mutableStateOf<AvailableSensor?>(null)
     }
 
+    var outletToAssign by remember {
+        mutableStateOf<AvailableOutlet?>(null)
+    }
+
+    var sensorToAssign by remember {
+        mutableStateOf<AvailableSensor?>(null)
+    }
+
     var isLoadingControllers by remember { mutableStateOf(true) }
     var isLoadingSensors by remember { mutableStateOf(true) }
+    var isLoadingSupportedSensors by remember { mutableStateOf(true) }
     var isLoadingOutlets by remember { mutableStateOf(true) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
@@ -71,7 +85,15 @@ fun SetupScreen(
     var devicesExpanded by remember { mutableStateOf(true) }
 
     var showAddSensorDialog by remember { mutableStateOf(false) }
+    var isAddingSensor by remember { mutableStateOf(false) }
+    var addSensorError by remember { mutableStateOf<String?>(null) }
+
     var showAddDeviceDialog by remember { mutableStateOf(false) }
+    var isAddingDevice by remember { mutableStateOf(false) }
+    var addDeviceError by remember { mutableStateOf<String?>(null) }
+
+    var isUpdatingAssignment by remember { mutableStateOf(false) }
+    var assignmentError by remember { mutableStateOf<String?>(null) }
 
     val controllerRepository = remember { ControllerRepository() }
     val sensorRepository = remember { SensorRepository.create() }
@@ -114,6 +136,25 @@ fun SetupScreen(
                 isLoadingSensors = false
             }
         )
+
+        onDispose {
+            listener?.remove()
+        }
+    }
+
+    DisposableEffect(sensorRepository) {
+        val listener = sensorRepository?.listenToSupportedSensors(
+            onUpdate = {
+                supportedSensorModels = it
+                isLoadingSupportedSensors = false
+            },
+            onError = {
+                isLoadingSupportedSensors = false
+            }
+        )
+        if (sensorRepository == null) {
+            isLoadingSupportedSensors = false
+        }
 
         onDispose {
             listener?.remove()
@@ -211,7 +252,7 @@ fun SetupScreen(
                 )
 
                 Text(
-                    text = "Pair your controller and manage physical devices and sensors.",
+                    text = "Pair your controller, register wired sensors and devices, and assign or move them between terrariums.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = Color.Gray
                 )
@@ -317,15 +358,23 @@ fun SetupScreen(
 
                         Button(
                             onClick = {
+                                addSensorError = null
                                 showAddSensorDialog = true
                             },
                             modifier = Modifier.fillMaxWidth(),
+                            enabled = sensors.size < 16 && !isAddingSensor,
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = SetupGreen
                             )
                         ) {
-                            Text("＋ Add Sensor")
+                            Text("＋ Add Sensor to Controller")
                         }
+
+                        Text(
+                            "Register sensors wired to your controller box (unassigned), or add them directly from a terrarium. You can assign, move, or unassign sensors anytime.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color.Gray
+                        )
 
                         HorizontalDivider()
 
@@ -371,6 +420,10 @@ fun SetupScreen(
                                                     sensor.assignedTerrariumId
                                                 )
                                             }
+                                        },
+                                        onAssignMoveClick = {
+                                            assignmentError = null
+                                            sensorToAssign = sensor
                                         },
                                         onDeleteClick = {
                                             sensorToDelete = sensor
@@ -442,20 +495,20 @@ fun SetupScreen(
 
                         Button(
                             onClick = {
+                                addDeviceError = null
                                 showAddDeviceDialog = true
                             },
                             modifier = Modifier.fillMaxWidth(),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = SetupGreen
                             ),
-                            enabled = wallOutlets.size < 4 || lowPowerOutlets.size < 4
+                            enabled = (wallOutlets.size < 4 || lowPowerOutlets.size < 4) && !isAddingDevice
                         ) {
-                            Text("＋ Add Device")
+                            Text("＋ Add Device to Controller")
                         }
 
                         Text(
-                            "Register devices connected to the four Wall Power outlets or four 5V / Low Power connections. " +
-                                    "Terrarium assignment is done separately from the terrarium screen.",
+                            "Register devices wired to the Wall Power or 5V / Low Power ports (unassigned), or add them directly inside a terrarium. Assign, move, or unassign anytime.",
                             style = MaterialTheme.typography.bodySmall,
                             color = Color.Gray
                         )
@@ -483,6 +536,15 @@ fun SetupScreen(
                                     terrariumName = terrariums.firstOrNull {
                                         it.id == outlet.assignedTerrariumId
                                     }?.name,
+                                    onClick = {
+                                        if (outlet.assignedTerrariumId.isNotBlank()) {
+                                            onTerrariumClick(outlet.assignedTerrariumId)
+                                        }
+                                    },
+                                    onAssignMoveClick = {
+                                        assignmentError = null
+                                        outletToAssign = outlet
+                                    },
                                     onDeleteClick = {
                                         outletToDelete = outlet
                                     }
@@ -509,37 +571,45 @@ fun SetupScreen(
     }
 
     // ---------------------------------------------------------
-    // ADD SENSOR DIALOG
+    // ADD SENSOR TO CONTROLLER (UNASSIGNED)
     // ---------------------------------------------------------
 
     if (showAddSensorDialog) {
         AddSensorDialog(
             registeredSensors = sensors,
+            supportedSensors = supportedSensorModels,
+            isLoadingModels = isLoadingSupportedSensors,
+            isSubmitting = isAddingSensor,
+            errorMessage = addSensorError,
+            title = "Add Physical Sensor",
+            confirmLabel = "Add Sensor",
             onDismiss = {
                 showAddSensorDialog = false
+                addSensorError = null
             },
-            onAdd = { model, displayName, column, row ->
+            onAddNew = { model, displayName, column, row, i2cAddress, sensorType ->
                 if (sensorRepository == null) {
-                    errorMessage = "Sensor repository is unavailable."
+                    addSensorError = "Sensor repository is unavailable."
                 } else {
+                    isAddingSensor = true
+                    addSensorError = null
                     sensorRepository.addSensor(
                         model = model,
                         displayName = displayName,
                         column = column,
                         row = row,
-                        onSuccess = { sensorId ->
-                            Log.d(
-                                "SetupScreen",
-                                "Added sensor: $sensorId"
-                            )
-
+                        i2cAddress = i2cAddress,
+                        sensorType = sensorType,
+                        onSuccess = {
+                            isAddingSensor = false
                             showAddSensorDialog = false
                             errorMessage = null
                             sensorsExpanded = true
                         },
-                        onError = {
-                            errorMessage = it.message
-                                ?: "Unable to add sensor."
+                        onError = { exception ->
+                            isAddingSensor = false
+                            addSensorError = exception.message
+                                ?: "Unable to register physical sensor."
                         }
                     )
                 }
@@ -548,17 +618,23 @@ fun SetupScreen(
     }
 
     // ---------------------------------------------------------
-    // ADD PHYSICAL DEVICE DIALOG
+    // ADD DEVICE TO CONTROLLER (UNASSIGNED)
     // ---------------------------------------------------------
 
     if (showAddDeviceDialog) {
         AddPhysicalDeviceDialog(
             registeredOutlets = outlets,
+            isSubmitting = isAddingDevice,
+            errorMessage = addDeviceError,
+            title = "Add Physical Device",
+            confirmLabel = "Add Device",
             onDismiss = {
                 showAddDeviceDialog = false
+                addDeviceError = null
             },
-            onAdd = { name, type, powerSource, column, row ->
-
+            onAddNew = { name, type, powerSource, column, row ->
+                isAddingDevice = true
+                addDeviceError = null
                 deviceRepository.addPhysicalOutlet(
                     name = name,
                     type = type,
@@ -566,10 +642,134 @@ fun SetupScreen(
                     row = row,
                     powerSource = powerSource,
                     onSuccess = {
+                        isAddingDevice = false
                         showAddDeviceDialog = false
+                        errorMessage = null
+                        devicesExpanded = true
                     },
-                    onError = { error ->
-                        errorMessage = error.message ?: "Unable to add device."
+                    onError = { exception ->
+                        isAddingDevice = false
+                        addDeviceError = exception.message
+                            ?: "Unable to register physical device."
+                    }
+                )
+            }
+        )
+    }
+
+    // ---------------------------------------------------------
+    // ASSIGN / MOVE / UNASSIGN SENSOR DIALOG
+    // ---------------------------------------------------------
+
+    sensorToAssign?.let { sensor ->
+        TerrariumAssignmentDialog(
+            itemName = sensor.displayName.ifBlank { sensor.id },
+            itemSubtitle = "${sensor.model.ifBlank { "Sensor" }} • Bus ${sensor.busId} (${sensor.i2cAddress})",
+            currentTerrariumId = sensor.assignedTerrariumId,
+            terrariums = terrariums,
+            isSubmitting = isUpdatingAssignment,
+            errorMessage = assignmentError,
+            onDismiss = {
+                sensorToAssign = null
+                assignmentError = null
+            },
+            onAssignOrMove = { targetTerrariumId ->
+                if (sensorRepository == null) {
+                    assignmentError = "Sensor repository is unavailable."
+                } else {
+                    isUpdatingAssignment = true
+                    assignmentError = null
+                    sensorRepository.moveSensorToTerrarium(
+                        sensorId = sensor.id,
+                        targetTerrariumId = targetTerrariumId,
+                        onSuccess = {
+                            isUpdatingAssignment = false
+                            sensorToAssign = null
+                            errorMessage = null
+                        },
+                        onError = { exception ->
+                            isUpdatingAssignment = false
+                            assignmentError = exception.message
+                                ?: "Unable to update sensor assignment."
+                        }
+                    )
+                }
+            },
+            onUnassign = {
+                if (sensorRepository == null) {
+                    assignmentError = "Sensor repository is unavailable."
+                } else {
+                    isUpdatingAssignment = true
+                    assignmentError = null
+                    sensorRepository.removeSensorFromTerrarium(
+                        terrariumId = sensor.assignedTerrariumId,
+                        sensorId = sensor.id,
+                        onSuccess = {
+                            isUpdatingAssignment = false
+                            sensorToAssign = null
+                            errorMessage = null
+                        },
+                        onError = { exception ->
+                            isUpdatingAssignment = false
+                            assignmentError = exception.message
+                                ?: "Unable to unassign sensor."
+                        }
+                    )
+                }
+            }
+        )
+    }
+
+    // ---------------------------------------------------------
+    // ASSIGN / MOVE / UNASSIGN DEVICE DIALOG
+    // ---------------------------------------------------------
+
+    outletToAssign?.let { outlet ->
+        TerrariumAssignmentDialog(
+            itemName = outlet.name.ifBlank { outlet.id },
+            itemSubtitle = "${outlet.type.ifBlank { "Device" }} • " +
+                    "${if (outlet.powerSource == "LOW_POWER") "5V / Low Power" else "Wall Power"} • GPIO ${outlet.gpio}",
+            currentTerrariumId = outlet.assignedTerrariumId,
+            terrariums = terrariums,
+            isSubmitting = isUpdatingAssignment,
+            errorMessage = assignmentError,
+            onDismiss = {
+                outletToAssign = null
+                assignmentError = null
+            },
+            onAssignOrMove = { targetTerrariumId ->
+                isUpdatingAssignment = true
+                assignmentError = null
+                deviceRepository.moveOutletToTerrarium(
+                    outletId = outlet.id,
+                    targetTerrariumId = targetTerrariumId,
+                    onSuccess = {
+                        isUpdatingAssignment = false
+                        outletToAssign = null
+                        errorMessage = null
+                    },
+                    onError = { exception ->
+                        isUpdatingAssignment = false
+                        assignmentError = exception.message
+                            ?: "Unable to update device assignment."
+                    }
+                )
+            },
+            onUnassign = {
+                isUpdatingAssignment = true
+                assignmentError = null
+                deviceRepository.unassignOutlet(
+                    terrariumId = outlet.assignedTerrariumId,
+                    outletId = outlet.id,
+                    onSuccess = {
+                        isUpdatingAssignment = false
+                        outletToAssign = null
+                        errorMessage = null
+                    },
+                    onError = { exception ->
+                        isUpdatingAssignment = false
+                        assignmentError = exception.message
+                            ?: "Unable to unassign device."
                     }
                 )
             }
@@ -709,6 +909,8 @@ private fun SetupSectionTitle(title: String) {
 private fun SetupOutletCard(
     outlet: AvailableOutlet,
     terrariumName: String?,
+    onClick: () -> Unit,
+    onAssignMoveClick: () -> Unit,
     onDeleteClick: () -> Unit
 ) {
     Card(
@@ -732,7 +934,12 @@ private fun SetupOutletCard(
                     style = MaterialTheme.typography.titleMedium,
                     color = SetupGreen,
                     fontWeight = FontWeight.Bold,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable(
+                            enabled = outlet.assignedTerrariumId.isNotBlank(),
+                            onClick = onClick
+                        )
                 )
 
                 IconButton(
@@ -803,19 +1010,45 @@ private fun SetupOutletCard(
                 )
             }
 
-            Text(
-                if (outlet.assignedTerrariumId.isBlank()) {
-                    "Status: Available for terrarium assignment"
-                } else {
-                    "Assigned to: ${terrariumName ?: outlet.assignedTerrariumId}"
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = if (outlet.assignedTerrariumId.isBlank()) {
-                    SetupGreen
-                } else {
-                    Color.Gray
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    if (outlet.assignedTerrariumId.isBlank()) {
+                        "Status: Unassigned"
+                    } else {
+                        "Assigned to: ${terrariumName ?: outlet.assignedTerrariumId} →"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = SetupGreen,
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable(
+                            enabled = outlet.assignedTerrariumId.isNotBlank(),
+                            onClick = onClick
+                        )
+                )
+
+                TextButton(
+                    onClick = onAssignMoveClick,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.SwapHoriz,
+                        contentDescription = null,
+                        tint = SetupGreen,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        if (outlet.assignedTerrariumId.isBlank()) "Assign" else "Move / Unassign",
+                        color = SetupGreen,
+                        style = MaterialTheme.typography.labelMedium
+                    )
                 }
-            )
+            }
         }
     }
 }
@@ -829,6 +1062,7 @@ private fun SensorSetupCard(
     sensor: AvailableSensor,
     terrariumName: String,
     onClick: () -> Unit,
+    onAssignMoveClick: () -> Unit,
     onDeleteClick: () -> Unit
 ) {
     Card(
@@ -894,617 +1128,45 @@ private fun SensorSetupCard(
                 color = Color.Gray
             )
 
-            Text(
-                if (sensor.assignedTerrariumId.isNotBlank()) {
-                    "View sensor details →"
-                } else {
-                    "Available for terrarium assignment"
-                },
-                style = MaterialTheme.typography.labelMedium,
-                color = SetupGreen,
-                modifier = Modifier.clickable(
-                    enabled = sensor.assignedTerrariumId.isNotBlank(),
-                    onClick = onClick
-                )
-            )
-        }
-    }
-}
-
-// ---------------------------------------------------------
-// ADD PHYSICAL DEVICE DIALOG
-// ---------------------------------------------------------
-
-
-@Composable
-private fun AddPhysicalDeviceDialog(
-    registeredOutlets: List<AvailableOutlet>,
-    onDismiss: () -> Unit,
-    onAdd: (String, String, String, Int, Int) -> Unit
-) {
-    var name by remember { mutableStateOf("") }
-    var deviceType by remember { mutableStateOf("Heat") }
-    var powerSource by remember { mutableStateOf("WALL") }
-
-    var selectedColumn by remember { mutableIntStateOf(1) }
-    var selectedRow by remember { mutableIntStateOf(0) }
-
-    val occupiedPositions = registeredOutlets
-        .filter { it.powerSource == powerSource }
-        .map { it.physicalColumn to it.physicalRow }
-        .toSet()
-
-    val gpio = when (powerSource) {
-        "WALL" -> when (selectedColumn to selectedRow) {
-            1 to 0 -> 17
-            1 to 1 -> 19
-            2 to 0 -> 24
-            2 to 1 -> 25
-            else -> -1
-        }
-
-        else -> when (selectedColumn) {
-            1 -> 26
-            2 -> 27
-            3 -> 28
-            4 -> 16
-            else -> -1
-        }
-    }
-
-    val selectedPositionOccupied =
-        (selectedColumn to selectedRow) in occupiedPositions
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Text("Add Physical Device")
-        },
-        text = {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("Device Name") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
                 Text(
-                    "Device Type",
-                    fontWeight = FontWeight.Bold
-                )
-
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    listOf("Heat", "Light", "Humidity").forEach { type ->
-                        FilterChip(
-                            selected = deviceType == type,
-                            onClick = { deviceType = type },
-                            label = { Text(type) }
+                    if (sensor.assignedTerrariumId.isNotBlank()) {
+                        "View sensor details →"
+                    } else {
+                        "Status: Unassigned"
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                    color = SetupGreen,
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable(
+                            enabled = sensor.assignedTerrariumId.isNotBlank(),
+                            onClick = onClick
                         )
-                    }
-                }
-
-                Text(
-                    "Power Connection",
-                    fontWeight = FontWeight.Bold
                 )
 
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                TextButton(
+                    onClick = onAssignMoveClick,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
                 ) {
-                    FilterChip(
-                        selected = powerSource == "WALL",
-                        onClick = {
-                            powerSource = "WALL"
-                            selectedColumn = 1
-                            selectedRow = 0
-                        },
-                        label = { Text("Wall Power") }
+                    Icon(
+                        imageVector = Icons.Default.SwapHoriz,
+                        contentDescription = null,
+                        tint = SetupGreen,
+                        modifier = Modifier.size(16.dp)
                     )
-
-                    FilterChip(
-                        selected = powerSource == "LOW_POWER",
-                        onClick = {
-                            powerSource = "LOW_POWER"
-                            selectedColumn = 1
-                            selectedRow = 0
-                        },
-                        label = { Text("5V / Low Power") }
-                    )
-                }
-
-                Text(
-                    "Select Physical Connection",
-                    fontWeight = FontWeight.Bold
-                )
-
-                if (powerSource == "WALL") {
-
-                    // WALL POWER: 2 rows x 3 columns
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-
-                        // First column: always-on connections
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            repeat(2) { row ->
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .aspectRatio(1f)
-                                        .background(
-                                            MaterialTheme.colorScheme.surfaceVariant,
-                                            RoundedCornerShape(10.dp)
-                                        ),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Column(
-                                        horizontalAlignment = Alignment.CenterHorizontally
-                                    ) {
-                                        Text(
-                                            "0",
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                        Text(
-                                            "Always On",
-                                            style = MaterialTheme.typography.labelSmall
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        // Vertical divider
-                        VerticalDivider(
-                            modifier = Modifier
-                                .height(120.dp),
-                            color = MaterialTheme.colorScheme.outline
-                        )
-
-                        // Selectable columns 1 and 2
-                        Row(
-                            modifier = Modifier.weight(2f),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            (1..2).forEach { column ->
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    (0..1).forEach { row ->
-                                        val position = column to row
-                                        val occupied =
-                                            position in occupiedPositions
-
-                                        val selected =
-                                            selectedColumn == column &&
-                                                    selectedRow == row
-
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .aspectRatio(1f)
-                                                .clip(RoundedCornerShape(10.dp))
-                                                .background(
-                                                    when {
-                                                        occupied ->
-                                                            MaterialTheme.colorScheme.surfaceVariant
-
-                                                        selected ->
-                                                            SetupGreen
-
-                                                        else ->
-                                                            MaterialTheme.colorScheme.surface
-                                                    }
-                                                )
-                                                .border(
-                                                    width = 1.dp,
-                                                    color = when {
-                                                        selected -> SetupGreen
-                                                        occupied -> MaterialTheme.colorScheme.outlineVariant
-                                                        else -> MaterialTheme.colorScheme.outline
-                                                    },
-                                                    shape = RoundedCornerShape(10.dp)
-                                                )
-                                                .clickable(
-                                                    enabled = !occupied
-                                                ) {
-                                                    selectedColumn = column
-                                                    selectedRow = row
-                                                },
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Text(
-                                                "${column},${row}",
-                                                color = when {
-                                                    selected -> Color.White
-                                                    occupied -> MaterialTheme.colorScheme.onSurfaceVariant
-                                                    else -> MaterialTheme.colorScheme.onSurface
-                                                },
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                } else {
-
-                    // LOW POWER: four selectable squares in one row
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        (1..4).forEach { column ->
-                            val position = column to 0
-                            val occupied = position in occupiedPositions
-                            val selected = selectedColumn == column
-
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .aspectRatio(1f)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(
-                                        when {
-                                            occupied ->
-                                                MaterialTheme.colorScheme.surfaceVariant
-
-                                            selected ->
-                                                SetupGreen
-
-                                            else ->
-                                                MaterialTheme.colorScheme.surface
-                                        }
-                                    )
-                                    .border(
-                                        width = 1.dp,
-                                        color = when {
-                                            selected -> SetupGreen
-                                            occupied -> MaterialTheme.colorScheme.outlineVariant
-                                            else -> MaterialTheme.colorScheme.outline
-                                        },
-                                        shape = RoundedCornerShape(10.dp)
-                                    )
-                                    .clickable(enabled = !occupied) {
-                                        selectedColumn = column
-                                        selectedRow = 0
-                                    },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    "$column",
-                                    fontWeight = FontWeight.Bold,
-                                    color = when {
-                                        selected -> Color.White
-                                        occupied -> MaterialTheme.colorScheme.onSurfaceVariant
-                                        else -> MaterialTheme.colorScheme.onSurface
-                                    }
-                                )
-                            }
-                        }
-                    }
-                }
-
-                if (selectedPositionOccupied) {
+                    Spacer(Modifier.width(4.dp))
                     Text(
-                        "This connection is already registered.",
-                        color = MaterialTheme.colorScheme.error
+                        if (sensor.assignedTerrariumId.isBlank()) "Assign" else "Move / Unassign",
+                        color = SetupGreen,
+                        style = MaterialTheme.typography.labelMedium
                     )
                 }
-
-                Text(
-                    "GPIO: $gpio",
-                    fontWeight = FontWeight.Bold,
-                    color = SetupGreen
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(
-                enabled = name.isNotBlank() &&
-                        !selectedPositionOccupied &&
-                        gpio >= 0,
-                onClick = {
-                    onAdd(
-                        name.trim(),
-                        deviceType,
-                        powerSource,
-                        selectedColumn,
-                        selectedRow
-                    )
-                }
-            ) {
-                Text("Add")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel")
             }
         }
-    )
-}
-
-
-// ---------------------------------------------------------
-// ADD SENSOR DIALOG
-// ---------------------------------------------------------
-
-@Composable
-private fun AddSensorDialog(
-    registeredSensors: List<AvailableSensor>,
-    onDismiss: () -> Unit,
-    onAdd: (String, String, Int, Int) -> Unit
-) {
-    var sensorName by remember { mutableStateOf("") }
-    var sensorModel by remember { mutableStateOf("") }
-    var selectedColumn by remember { mutableIntStateOf(-1) }
-    var selectedRow by remember { mutableIntStateOf(-1) }
-    var validationError by remember { mutableStateOf<String?>(null) }
-
-    val i2cAddress = if (selectedColumn >= 0) {
-        "0x${(0x44 + selectedColumn).toString(16)}"
-    } else {
-        "Not selected"
     }
-
-    // Extract occupied matrix positions from registered sensor IDs.
-    // Example: sensor_12 means column 1, row 2.
-
-    val occupiedPositions = registeredSensors.mapNotNull { sensor ->
-        val position = sensor.id.removePrefix("sensor_")
-
-        if (position.length == 2) {
-            val column = position[0].digitToIntOrNull()
-            val row = position[1].digitToIntOrNull()
-
-            if (
-                column != null &&
-                row != null &&
-                column in 0..3 &&
-                row in 0..3
-            ) {
-                column to row
-            } else {
-                null
-            }
-        } else {
-            null
-        }
-    }.toSet()
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Text("Add Physical Sensor")
-        },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 600.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                Text(
-                    "Sensor Information",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = SetupGreen
-                )
-
-                OutlinedTextField(
-                    value = sensorName,
-                    onValueChange = {
-                        sensorName = it
-                        validationError = null
-                    },
-                    label = {
-                        Text("Sensor Name")
-                    },
-                    placeholder = {
-                        Text("e.g. Left Side")
-                    },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                OutlinedTextField(
-                    value = sensorModel,
-                    onValueChange = {
-                        sensorModel = it
-                        validationError = null
-                    },
-                    label = {
-                        Text("Sensor Model")
-                    },
-                    placeholder = {
-                        Text("e.g. SHT31")
-                    },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                HorizontalDivider()
-
-                Text(
-                    "Select Physical Port",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = SetupGreen
-                )
-
-                Text(
-                    "Select the position where the sensor is plugged into the device.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Color.Gray
-                )
-
-                repeat(4) { row ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        repeat(4) { column ->
-
-                            val selected =
-                                selectedColumn == column && selectedRow == row
-
-                            val isOccupied =
-                                (column to row) in occupiedPositions
-
-                            Button(
-                                onClick = {
-                                    selectedColumn = column
-                                    selectedRow = row
-                                    validationError = null
-                                },
-                                enabled = !isOccupied,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .aspectRatio(1f),
-                                shape = RoundedCornerShape(8.dp),
-                                contentPadding = PaddingValues(2.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = when {
-                                        selected -> SetupGreen
-                                        isOccupied -> Color(0xFFD1D1D1)
-                                        else -> Color(0xFFE9EEE8)
-                                    },
-                                    contentColor = when {
-                                        selected -> Color.White
-                                        isOccupied -> Color.Gray
-                                        else -> SetupGreen
-                                    },
-                                    disabledContainerColor = Color(0xFFD1D1D1),
-                                    disabledContentColor = Color.Gray
-                                )
-                            ) {
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.Center
-                                ) {
-                                    Text(
-                                        "($column,$row)",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.Bold
-                                    )
-
-                                    Text(
-                                        when {
-                                            isOccupied -> "Registered"
-                                            selected -> "Selected"
-                                            else -> "Available"
-                                        },
-                                        style = MaterialTheme.typography.labelSmall
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                HorizontalDivider()
-
-                Card(
-                    colors = CardDefaults.cardColors(
-                        containerColor = SetupCardColor
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            "Bus Number: ${
-                                if (selectedColumn >= 0) selectedColumn else "Not selected"
-                            }"
-                        )
-
-                        Text("I²C Address: $i2cAddress")
-
-                        Text(
-                            "Matrix Position: ${
-                                if (selectedColumn >= 0 && selectedRow >= 0) {
-                                    "($selectedColumn, $selectedRow)"
-                                } else {
-                                    "Not selected"
-                                }
-                            }"
-                        )
-
-                        if (selectedColumn >= 0 && selectedRow >= 0) {
-                            Text(
-                                "Generated Sensor ID: sensor_${selectedColumn}${selectedRow}",
-                                fontWeight = FontWeight.Bold,
-                                color = SetupGreen
-                            )
-                        }
-                    }
-                }
-
-                validationError?.let {
-                    Text(
-                        it,
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = {
-                    when {
-                        sensorName.isBlank() -> {
-                            validationError = "Enter a sensor name."
-                        }
-
-                        sensorModel.isBlank() -> {
-                            validationError = "Enter the sensor model."
-                        }
-
-                        selectedColumn !in 0..3 || selectedRow !in 0..3 -> {
-                            validationError = "Select a physical port."
-                        }
-
-                        (selectedColumn to selectedRow) in occupiedPositions -> {
-                            validationError =
-                                "That physical port is already registered."
-                        }
-
-                        else -> {
-                            onAdd(
-                                sensorModel.trim(),
-                                sensorName.trim(),
-                                selectedColumn,
-                                selectedRow
-                            )
-                        }
-                    }
-                }
-            ) {
-                Text("Add Sensor", color = SetupGreen)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel")
-            }
-        }
-    )
 }

@@ -24,7 +24,6 @@ import com.example.frontend.data.TerrariumRepository
 import com.example.frontend.ui.theme.lightGreen
 import kotlinx.coroutines.delay
 import com.example.frontend.data.LivestreamRepository
-import com.example.frontend.data.LivestreamConfig
 
 @Composable
 fun DashboardScreen(
@@ -74,8 +73,8 @@ fun DashboardScreen(
         LivestreamRepository()
     }
 
-    var livestreamConfig by remember {
-        mutableStateOf<LivestreamConfig?>(null)
+    var livestreamBaseUrl by remember {
+        mutableStateOf("")
     }
 
 
@@ -101,25 +100,23 @@ fun DashboardScreen(
             }
         }
 
-        if (previewSensors == null) {
-            DisposableEffect(livestreamRepository) {
-                val livestreamListener =
-                    livestreamRepository.listenToStream(
-                        onUpdate = { config ->
-                            livestreamConfig = config
-                        },
-                        onError = { error ->
-                            Log.e(
-                                "DashboardScreen",
-                                "Livestream listener failed",
-                                error
-                            )
-                        }
-                    )
+        DisposableEffect(livestreamRepository) {
+            val livestreamListener =
+                livestreamRepository.listenToServerBaseUrl(
+                    onUpdate = { baseUrl ->
+                        livestreamBaseUrl = baseUrl
+                    },
+                    onError = { error ->
+                        Log.e(
+                            "DashboardScreen",
+                            "Livestream server URL listener failed",
+                            error
+                        )
+                    }
+                )
 
-                onDispose {
-                    livestreamListener.remove()
-                }
+            onDispose {
+                livestreamListener.remove()
             }
         }
 
@@ -262,10 +259,13 @@ fun DashboardScreen(
                         readings = terrariumSensors,
                         modifier = Modifier.fillMaxWidth(),
 
-                        // Only the assigned terrarium receives the stream URL.
-                        livestreamUrl = livestreamConfig
-                            ?.takeIf { it.terrariumId == terrarium.id }
-                            ?.url,
+                        // Resolve live HLS URL from the server base URL + this terrarium's camera path.
+                        livestreamUrl = terrarium.livestreamPath
+                            .takeIf { it.isNotBlank() }
+                            ?.let { path ->
+                                LivestreamRepository.buildHlsUrl(livestreamBaseUrl, path)
+                            }
+                            ?.takeIf { it.isNotBlank() },
 
                         onClick = {
                             onTerrariumClick(terrarium.id)
