@@ -2,29 +2,39 @@ package com.example.frontend.screens
 
 import android.util.Log
 import android.widget.NumberPicker
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.frontend.components.AddPhysicalDeviceDialog
 import com.example.frontend.components.AddSensorDialog
 import com.example.frontend.components.LivestreamPlayer
+import com.example.frontend.components.TerrariumAssignmentDialog
 import com.example.frontend.components.TopBar
 import com.example.frontend.data.AvailableOutlet
 import com.example.frontend.data.AvailableSensor
 import com.example.frontend.data.DeviceRepository
 import com.example.frontend.data.LivestreamConfig
 import com.example.frontend.data.LivestreamRepository
+import com.example.frontend.data.OutletControlMode
 import com.example.frontend.data.SupportedSensorModel
 import com.example.frontend.data.Terrarium
 import com.example.frontend.data.TerrariumDevice
@@ -52,6 +62,7 @@ fun TerrariumScreen(
     var isLoadingSupportedSensors by remember { mutableStateOf(true) }
     var assignedDevices by remember { mutableStateOf<List<TerrariumDevice>>(emptyList()) }
     var availableOutlets by remember { mutableStateOf<List<AvailableOutlet>>(emptyList()) }
+    var allTerrariums by remember { mutableStateOf<List<Terrarium>>(emptyList()) }
     var terrarium by remember { mutableStateOf<Terrarium?>(null) }
     var terrariumName by remember { mutableStateOf("Loading terrarium...") }
     var livestreamConfig by remember { mutableStateOf<LivestreamConfig?>(null) }
@@ -67,6 +78,11 @@ fun TerrariumScreen(
     var showAddDeviceDialog by remember { mutableStateOf(false) }
     var isAddingDevice by remember { mutableStateOf(false) }
     var addDeviceError by remember { mutableStateOf<String?>(null) }
+
+    var deviceToMove by remember { mutableStateOf<TerrariumDevice?>(null) }
+    var sensorToMove by remember { mutableStateOf<SensorReading?>(null) }
+    var isMovingHardware by remember { mutableStateOf(false) }
+    var moveError by remember { mutableStateOf<String?>(null) }
 
     val sensorRepository = remember { SensorRepository.create() }
     val terrariumRepository = remember { TerrariumRepository() }
@@ -98,6 +114,16 @@ fun TerrariumScreen(
                 errorMessage = exception.message
             }
         )
+    }
+
+    DisposableEffect(terrariumRepository) {
+        val listener = terrariumRepository.listenToTerrariums(
+            onUpdate = { allTerrariums = it },
+            onError = { exception ->
+                Log.w("TerrariumScreen", "Unable to load terrariums for move dialog", exception)
+            }
+        )
+        onDispose { listener.remove() }
     }
 
     DisposableEffect(sensorRepository, terrariumId) {
@@ -328,62 +354,6 @@ fun TerrariumScreen(
             }
 
             item {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surface
-                    )
-                ) {
-                    Column(
-                        Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Text(
-                            "Environmental Controls",
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                        if (devicesWithStates.isEmpty()) {
-                            Text(
-                                "Assigned devices will appear here automatically.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        } else {
-                            devicesWithStates.forEach { device ->
-                                EnvironmentControlRow(
-                                    device = device,
-                                    onSaveLightingSchedule = { enabled, powerOnTime, powerOffTime ->
-                                        deviceRepository.saveLightingSchedule(
-                                            terrariumId = terrariumId,
-                                            outletId = device.id,
-                                            controlModeAuto = enabled,
-                                            powerOnTime = powerOnTime,
-                                            powerOffTime = powerOffTime,
-                                            onError = { exception ->
-                                                errorMessage = exception.message
-                                                    ?: "Unable to save the lighting schedule."
-                                            }
-                                        )
-                                    },
-                                    onManualStateChange = { enabled ->
-                                        deviceRepository.setDesiredState(
-                                            terrariumId = terrariumId,
-                                            outletId = device.id,
-                                            enabled = enabled,
-                                            onError = { exception ->
-                                                errorMessage = exception.message
-                                                    ?: "Unable to send device command."
-                                            }
-                                        )
-                                    }
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -427,6 +397,30 @@ fun TerrariumScreen(
                 DeviceStatusCard(
                     device = device,
                     sensors = sensorsAssignedToTerrarium,
+                    onModeSelected = { mode ->
+                        deviceRepository.setOutletControlMode(
+                            terrariumId = terrariumId,
+                            outletId = device.id,
+                            mode = mode,
+                            onError = { exception ->
+                                errorMessage = exception.message
+                                    ?: "Unable to update device control mode."
+                            }
+                        )
+                    },
+                    onSaveLightingSchedule = { enabled, powerOnTime, powerOffTime ->
+                        deviceRepository.saveLightingSchedule(
+                            terrariumId = terrariumId,
+                            outletId = device.id,
+                            controlModeAuto = enabled,
+                            powerOnTime = powerOnTime,
+                            powerOffTime = powerOffTime,
+                            onError = { exception ->
+                                errorMessage = exception.message
+                                    ?: "Unable to save the lighting schedule."
+                            }
+                        )
+                    },
                     onSensorSelected = { sensorId ->
                         val supportsSensorRange = device.type.equals("Heat", true) ||
                                 device.type.equals("Humidity", true)
@@ -460,20 +454,9 @@ fun TerrariumScreen(
                             }
                         )
                     },
-                    onAutomaticModeChanged = { automatic ->
-                        deviceRepository.saveDeviceConfiguration(
-                            terrariumId = terrariumId,
-                            outletId = device.id,
-                            type = device.type,
-                            controlModeAuto = automatic && device.sensorId.isNotBlank(),
-                            sensorId = device.sensorId,
-                            thresholdLow = device.sensorThresholdLow,
-                            thresholdHigh = device.sensorThresholdHigh,
-                            onError = { exception ->
-                                errorMessage = exception.message
-                                    ?: "Unable to update the control mode."
-                            }
-                        )
+                    onMoveClick = {
+                        moveError = null
+                        deviceToMove = device
                     },
                     onRemoveClick = { showRemoveConfirmation = true }
                 )
@@ -484,17 +467,45 @@ fun TerrariumScreen(
                         onDismissRequest = {
                             if (!isRemoving) showRemoveConfirmation = false
                         },
-                        title = { Text("Remove Device") },
+                        title = { Text("Unassign Device") },
                         text = {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Text(
-                                    "Remove \"${device.name.ifBlank { device.id }}\" from this terrarium? " +
-                                            "This will also free its physical port so another device can use it."
+                                    "Unassign \"${device.name.ifBlank { device.id }}\" from this terrarium? " +
+                                            "It will stay wired to your controller box so you can assign it to another terrarium later."
                                 )
+                                HorizontalDivider()
+                                TextButton(
+                                    enabled = !isRemoving && !isCurrentlyOn,
+                                    contentPadding = PaddingValues(0.dp),
+                                    onClick = {
+                                        isRemoving = true
+                                        deviceRepository.deletePhysicalOutlet(
+                                            outletId = device.id,
+                                            onSuccess = {
+                                                isRemoving = false
+                                                showRemoveConfirmation = false
+                                                errorMessage = null
+                                            },
+                                            onError = { exception ->
+                                                isRemoving = false
+                                                showRemoveConfirmation = false
+                                                errorMessage = exception.message
+                                                    ?: "Unable to delete physical device."
+                                            }
+                                        )
+                                    }
+                                ) {
+                                    Text(
+                                        "Or delete permanently from controller",
+                                        color = if (isCurrentlyOn) Color.Gray else MaterialTheme.colorScheme.error,
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
+                                }
                                 if (isCurrentlyOn) {
                                     Text(
-                                        "Turn this device OFF before removing it.",
-                                        color = MaterialTheme.colorScheme.error,
+                                        "Turn this device OFF first if you want to delete it permanently.",
+                                        color = Color.Gray,
                                         style = MaterialTheme.typography.bodySmall
                                     )
                                 }
@@ -502,10 +513,11 @@ fun TerrariumScreen(
                         },
                         confirmButton = {
                             TextButton(
-                                enabled = !isRemoving && !isCurrentlyOn,
+                                enabled = !isRemoving,
                                 onClick = {
                                     isRemoving = true
-                                    deviceRepository.deletePhysicalOutlet(
+                                    deviceRepository.unassignOutlet(
+                                        terrariumId = terrariumId,
                                         outletId = device.id,
                                         onSuccess = {
                                             isRemoving = false
@@ -516,7 +528,7 @@ fun TerrariumScreen(
                                             isRemoving = false
                                             showRemoveConfirmation = false
                                             errorMessage = exception.message
-                                                ?: "Unable to remove device from terrarium."
+                                                ?: "Unable to unassign device from terrarium."
                                         }
                                     )
                                 }
@@ -527,7 +539,7 @@ fun TerrariumScreen(
                                         strokeWidth = 2.dp
                                     )
                                 } else {
-                                    Text("Remove", color = MaterialTheme.colorScheme.error)
+                                    Text("Unassign", color = Color(0xFF2E5939))
                                 }
                             }
                         },
@@ -614,12 +626,26 @@ fun TerrariumScreen(
                                 modifier = Modifier.weight(1f)
                             )
                             IconButton(
+                                onClick = {
+                                    moveError = null
+                                    sensorToMove = sensor
+                                },
+                                modifier = Modifier.size(30.dp)
+                            ) {
+                                Icon(
+                                    Icons.Default.SwapHoriz,
+                                    contentDescription = "Move or unassign sensor",
+                                    tint = Color(0xFF2E5939),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            IconButton(
                                 onClick = { showRemoveConfirmation = true },
                                 modifier = Modifier.size(30.dp)
                             ) {
                                 Icon(
                                     Icons.Default.Delete,
-                                    contentDescription = "Remove Sensor",
+                                    contentDescription = "Unassign or remove sensor",
                                     tint = MaterialTheme.colorScheme.error,
                                     modifier = Modifier.size(18.dp)
                                 )
@@ -652,12 +678,48 @@ fun TerrariumScreen(
                         onDismissRequest = {
                             if (!isRemoving) showRemoveConfirmation = false
                         },
-                        title = { Text("Remove Sensor") },
+                        title = { Text("Unassign Sensor") },
                         text = {
-                            Text(
-                                "Remove \"${sensor.displayName.ifBlank { sensor.id }}\" from this terrarium? " +
-                                        "This will also free its physical port so another sensor can use it."
-                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text(
+                                    "Unassign \"${sensor.displayName.ifBlank { sensor.id }}\" from this terrarium? " +
+                                            "It will stay wired to your controller box so you can assign it to another terrarium later."
+                                )
+                                HorizontalDivider()
+                                TextButton(
+                                    enabled = !isRemoving,
+                                    contentPadding = PaddingValues(0.dp),
+                                    onClick = {
+                                        isRemoving = true
+                                        if (sensorRepository != null) {
+                                            sensorRepository.deletePhysicalSensor(
+                                                sensorId = sensor.id,
+                                                onSuccess = {
+                                                    isRemoving = false
+                                                    showRemoveConfirmation = false
+                                                    errorMessage = null
+                                                },
+                                                onError = { exception ->
+                                                    isRemoving = false
+                                                    showRemoveConfirmation = false
+                                                    errorMessage = exception.message
+                                                        ?: "Failed to delete physical sensor."
+                                                }
+                                            )
+                                        } else {
+                                            isRemoving = false
+                                            showRemoveConfirmation = false
+                                            errorMessage = "Unable to connect to Firestore."
+                                        }
+                                    }
+                                ) {
+                                    Text(
+                                        "Or delete permanently from controller",
+                                        color = MaterialTheme.colorScheme.error,
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
+                                }
+                            }
                         },
                         confirmButton = {
                             TextButton(
@@ -665,7 +727,8 @@ fun TerrariumScreen(
                                 onClick = {
                                     isRemoving = true
                                     if (sensorRepository != null) {
-                                        sensorRepository.deletePhysicalSensor(
+                                        sensorRepository.removeSensorFromTerrarium(
+                                            terrariumId = terrariumId,
                                             sensorId = sensor.id,
                                             onSuccess = {
                                                 isRemoving = false
@@ -676,7 +739,7 @@ fun TerrariumScreen(
                                                 isRemoving = false
                                                 showRemoveConfirmation = false
                                                 errorMessage = exception.message
-                                                    ?: "Failed to remove sensor."
+                                                    ?: "Failed to unassign sensor."
                                             }
                                         )
                                     } else {
@@ -692,7 +755,7 @@ fun TerrariumScreen(
                                         strokeWidth = 2.dp
                                     )
                                 } else {
-                                    Text("Remove", color = MaterialTheme.colorScheme.error)
+                                    Text("Unassign", color = Color(0xFF2E5939))
                                 }
                             }
                         },
@@ -833,7 +896,6 @@ fun TerrariumScreen(
             }
         )
     }
-
     if (showRemoveLivestreamDialog) {
         AlertDialog(
             onDismissRequest = {
@@ -881,231 +943,189 @@ fun TerrariumScreen(
             }
         )
     }
-}
 
-@Composable
-private fun EnvironmentControlRow(
-    device: TerrariumDevice,
-    onSaveLightingSchedule: (Boolean, Int, Int) -> Unit,
-    onManualStateChange: (Boolean) -> Unit
-) {
-    val isLight = device.type.equals("Light", ignoreCase = true)
-
-    if (!isLight) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                Text(
-                    device.name.ifBlank { device.id },
-                    style = MaterialTheme.typography.bodyLarge
-                )
-                Text(
-                    when {
-                        device.controlModeAuto -> "Automatic sensor control"
-                        device.sensorId.isNotBlank() -> "Manual override"
-                        else -> "Manual control"
+    deviceToMove?.let { device ->
+        TerrariumAssignmentDialog(
+            itemName = device.name.ifBlank { device.id },
+            itemSubtitle = "${device.type.ifBlank { "Device" }} • GPIO ${device.gpio}",
+            currentTerrariumId = terrariumId,
+            terrariums = allTerrariums,
+            isSubmitting = isMovingHardware,
+            errorMessage = moveError,
+            onDismiss = {
+                deviceToMove = null
+                moveError = null
+            },
+            onAssignOrMove = { targetTerrariumId ->
+                isMovingHardware = true
+                moveError = null
+                deviceRepository.moveOutletToTerrarium(
+                    outletId = device.id,
+                    targetTerrariumId = targetTerrariumId,
+                    onSuccess = {
+                        isMovingHardware = false
+                        deviceToMove = null
+                        errorMessage = null
                     },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    onError = { exception ->
+                        isMovingHardware = false
+                        moveError = exception.message
+                            ?: "Unable to move device."
+                    }
                 )
-            }
-            Text(
-                if (device.actualState) "ON" else "OFF",
-                style = MaterialTheme.typography.labelLarge,
-                color = if (device.actualState) Color(0xFF2E7D32)
-                else MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(Modifier.width(8.dp))
-            Switch(
-                checked = if (device.controlModeAuto) device.actualState
-                else device.desiredState,
-                onCheckedChange = onManualStateChange,
-                enabled = !device.controlModeAuto
-            )
-        }
-        return
-    }
-
-    var expanded by remember(device.id) { mutableStateOf(false) }
-    var powerOnHour by remember(device.id) {
-        mutableIntStateOf((device.powerOnTime / 100).coerceIn(0, 23))
-    }
-    var powerOnMinute by remember(device.id) {
-        mutableIntStateOf((device.powerOnTime % 100).coerceIn(0, 59))
-    }
-    var powerOffHour by remember(device.id) {
-        mutableIntStateOf((device.powerOffTime / 100).coerceIn(0, 23))
-    }
-    var powerOffMinute by remember(device.id) {
-        mutableIntStateOf((device.powerOffTime % 100).coerceIn(0, 59))
-    }
-
-    var scheduleError by remember(device.id) { mutableStateOf<String?>(null) }
-
-    LaunchedEffect(device.powerOnTime, device.powerOffTime) {
-        powerOnHour = (device.powerOnTime / 100).coerceIn(0, 23)
-        powerOnMinute = (device.powerOnTime % 100).coerceIn(0, 59)
-        powerOffHour = (device.powerOffTime / 100).coerceIn(0, 23)
-        powerOffMinute = (device.powerOffTime % 100).coerceIn(0, 59)
-    }
-
-    val powerOnTime = powerOnHour * 100 + powerOnMinute
-    val powerOffTime = powerOffHour * 100 + powerOffMinute
-
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                Text(
-                    device.name.ifBlank { device.id },
-                    style = MaterialTheme.typography.bodyLarge
-                )
-                Text(
-                    if (device.controlModeAuto) "Daily schedule enabled"
-                    else "Manual lighting control",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Text(
-                if (device.actualState) "ON" else "OFF",
-                style = MaterialTheme.typography.labelLarge,
-                color = if (device.actualState) Color(0xFF2E7D32)
-                else MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(Modifier.width(8.dp))
-            TextButton(
-                onClick = { expanded = !expanded },
-                contentPadding = PaddingValues(horizontal = 4.dp)
-            ) {
-                Text(if (expanded) "Hide ▲" else "Schedule ▼")
-            }
-        }
-
-        if (expanded) {
-            HorizontalDivider()
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text("Automatic schedule", style = MaterialTheme.typography.titleSmall)
-                    Text(
-                        if (device.controlModeAuto) {
-                            "This light follows its daily ON and OFF times."
-                        } else {
-                            "Enable this to run the daily lighting schedule."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Switch(
-                    checked = device.controlModeAuto,
-                    onCheckedChange = { enabled ->
-                        onSaveLightingSchedule(enabled, powerOnTime, powerOffTime)
+            },
+            onUnassign = {
+                isMovingHardware = true
+                moveError = null
+                deviceRepository.unassignOutlet(
+                    terrariumId = terrariumId,
+                    outletId = device.id,
+                    onSuccess = {
+                        isMovingHardware = false
+                        deviceToMove = null
+                        errorMessage = null
+                    },
+                    onError = { exception ->
+                        isMovingHardware = false
+                        moveError = exception.message
+                            ?: "Unable to unassign device."
                     }
                 )
             }
+        )
+    }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text("Power ON", style = MaterialTheme.typography.labelLarge)
-                    Text(
-                        "%02d:%02d".format(powerOnHour, powerOnMinute),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = Color(0xFF2E5939)
-                    )
-                    WheelTimePicker(
-                        hour = powerOnHour,
-                        minute = powerOnMinute,
-                        onTimeChange = { hour, minute ->
-                            powerOnHour = hour
-                            powerOnMinute = minute
-                            scheduleError = null
+    sensorToMove?.let { sensor ->
+        TerrariumAssignmentDialog(
+            itemName = sensor.displayName.ifBlank { sensor.id },
+            itemSubtitle = "Bus ${sensor.busNum} (${sensor.address})",
+            currentTerrariumId = terrariumId,
+            terrariums = allTerrariums,
+            isSubmitting = isMovingHardware,
+            errorMessage = moveError,
+            onDismiss = {
+                sensorToMove = null
+                moveError = null
+            },
+            onAssignOrMove = { targetTerrariumId ->
+                if (sensorRepository == null) {
+                    moveError = "Sensor repository is unavailable."
+                } else {
+                    isMovingHardware = true
+                    moveError = null
+                    sensorRepository.moveSensorToTerrarium(
+                        sensorId = sensor.id,
+                        targetTerrariumId = targetTerrariumId,
+                        onSuccess = {
+                            isMovingHardware = false
+                            sensorToMove = null
+                            errorMessage = null
+                        },
+                        onError = { exception ->
+                            isMovingHardware = false
+                            moveError = exception.message
+                                ?: "Unable to move sensor."
                         }
                     )
                 }
-                Column(Modifier.weight(1f)) {
-                    Text("Power OFF", style = MaterialTheme.typography.labelLarge)
-                    Text(
-                        "%02d:%02d".format(powerOffHour, powerOffMinute),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = Color(0xFF2E5939)
-                    )
-                    WheelTimePicker(
-                        hour = powerOffHour,
-                        minute = powerOffMinute,
-                        onTimeChange = { hour, minute ->
-                            powerOffHour = hour
-                            powerOffMinute = minute
-                            scheduleError = null
+            },
+            onUnassign = {
+                if (sensorRepository == null) {
+                    moveError = "Sensor repository is unavailable."
+                } else {
+                    isMovingHardware = true
+                    moveError = null
+                    sensorRepository.removeSensorFromTerrarium(
+                        terrariumId = terrariumId,
+                        sensorId = sensor.id,
+                        onSuccess = {
+                            isMovingHardware = false
+                            sensorToMove = null
+                            errorMessage = null
+                        },
+                        onError = { exception ->
+                            isMovingHardware = false
+                            moveError = exception.message
+                                ?: "Unable to unassign sensor."
                         }
                     )
                 }
             }
+        )
+    }
+}
 
-            Text(
-                "Scroll the hour and minute wheels to choose a time. Times use the 24-hour clock, and the schedule repeats every day.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+@Composable
+private fun ThreePositionModeSwitch(
+    selectedMode: OutletControlMode,
+    autoEnabled: Boolean,
+    onModeSelected: (OutletControlMode) -> Unit,
+    modifier: Modifier = Modifier,
+    onAutoUnavailableClick: () -> Unit = {}
+) {
+    val options = listOf(
+        OutletControlMode.OFF to "OFF",
+        OutletControlMode.ON to "ON",
+        OutletControlMode.AUTO to "AUTO"
+    )
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(40.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .background(Color(0xFFE9EEE9))
+            .border(1.dp, Color(0xFFCBD6CD), RoundedCornerShape(20.dp))
+            .padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        options.forEach { (mode, label) ->
+            val isSelected = selectedMode == mode
+            val isModeEnabled = mode != OutletControlMode.AUTO || autoEnabled
+
+            val targetBgColor = when {
+                !isSelected -> Color.Transparent
+                mode == OutletControlMode.OFF -> Color(0xFF546E7A)
+                mode == OutletControlMode.ON -> Color(0xFF2E7D32)
+                else -> Color(0xFF2E5939)
+            }
+            val bgColor by animateColorAsState(
+                targetValue = targetBgColor,
+                label = "modeSwitchBg_$label"
             )
 
-            if (scheduleError != null) {
-                Text(
-                    scheduleError ?: "",
-                    color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.bodySmall
-                )
+            val targetTextColor = when {
+                isSelected -> Color.White
+                !isModeEnabled -> Color(0xFF8C978E)
+                else -> Color(0xFF2B382E)
             }
+            val textColor by animateColorAsState(
+                targetValue = targetTextColor,
+                label = "modeSwitchText_$label"
+            )
 
-            Button(
-                onClick = {
-                    onSaveLightingSchedule(
-                        device.controlModeAuto,
-                        powerOnTime,
-                        powerOffTime
-                    )
-                    scheduleError = null
-                    expanded = false
-                },
-                modifier = Modifier.fillMaxWidth(),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = Color(0xFF2E5939)
-                )
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(17.dp))
+                    .background(bgColor)
+                    .clickable(role = Role.RadioButton) {
+                        if (!isModeEnabled) {
+                            onAutoUnavailableClick()
+                        } else if (!isSelected) {
+                            onModeSelected(mode)
+                        }
+                    },
+                contentAlignment = Alignment.Center
             ) {
-                Text("Save Lighting Schedule")
-            }
-
-            if (!device.controlModeAuto) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        "Manual power",
-                        modifier = Modifier.weight(1f),
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                    Switch(
-                        checked = device.desiredState,
-                        onCheckedChange = onManualStateChange
-                    )
-                }
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                    color = textColor
+                )
             }
         }
     }
@@ -1123,7 +1143,9 @@ private fun WheelTimePicker(
         verticalAlignment = Alignment.CenterVertically
     ) {
         AndroidView(
-            modifier = Modifier.weight(1f).height(132.dp),
+            modifier = Modifier
+                .weight(1f)
+                .height(132.dp),
             factory = { context ->
                 NumberPicker(context).apply {
                     minValue = 0
@@ -1144,7 +1166,9 @@ private fun WheelTimePicker(
         )
         Text(":", style = MaterialTheme.typography.titleLarge)
         AndroidView(
-            modifier = Modifier.weight(1f).height(132.dp),
+            modifier = Modifier
+                .weight(1f)
+                .height(132.dp),
             factory = { context ->
                 NumberPicker(context).apply {
                     minValue = 0
@@ -1170,9 +1194,11 @@ private fun WheelTimePicker(
 private fun DeviceStatusCard(
     device: TerrariumDevice,
     sensors: List<AvailableSensor>,
+    onModeSelected: (OutletControlMode) -> Unit,
+    onSaveLightingSchedule: (Boolean, Int, Int) -> Unit,
     onSensorSelected: (String) -> Unit,
     onSaveRange: (Double, Double) -> Unit,
-    onAutomaticModeChanged: (Boolean) -> Unit,
+    onMoveClick: () -> Unit,
     onRemoveClick: () -> Unit
 ) {
     var expanded by remember(device.id) { mutableStateOf(false) }
@@ -1184,6 +1210,21 @@ private fun DeviceStatusCard(
         mutableStateOf(device.sensorThresholdHigh.toString())
     }
     var rangeError by remember(device.id) { mutableStateOf<String?>(null) }
+    var modeHint by remember(device.id) { mutableStateOf<String?>(null) }
+
+    var powerOnHour by remember(device.id) {
+        mutableIntStateOf((device.powerOnTime / 100).coerceIn(0, 23))
+    }
+    var powerOnMinute by remember(device.id) {
+        mutableIntStateOf((device.powerOnTime % 100).coerceIn(0, 59))
+    }
+    var powerOffHour by remember(device.id) {
+        mutableIntStateOf((device.powerOffTime / 100).coerceIn(0, 23))
+    }
+    var powerOffMinute by remember(device.id) {
+        mutableIntStateOf((device.powerOffTime % 100).coerceIn(0, 59))
+    }
+    var scheduleSavedMessage by remember(device.id) { mutableStateOf(false) }
 
     // Character-limit warnings for the two operating-range fields.
     var lowLimitWarning by remember(device.id) { mutableStateOf(false) }
@@ -1203,20 +1244,60 @@ private fun DeviceStatusCard(
         }
     }
 
+    LaunchedEffect(modeHint) {
+        if (modeHint != null) {
+            delay(3500)
+            modeHint = null
+        }
+    }
+
+    LaunchedEffect(scheduleSavedMessage) {
+        if (scheduleSavedMessage) {
+            delay(2000)
+            scheduleSavedMessage = false
+        }
+    }
+
     LaunchedEffect(device.sensorThresholdLow, device.sensorThresholdHigh) {
         lowText = device.sensorThresholdLow.toString()
         highText = device.sensorThresholdHigh.toString()
     }
 
+    LaunchedEffect(device.powerOnTime, device.powerOffTime) {
+        powerOnHour = (device.powerOnTime / 100).coerceIn(0, 23)
+        powerOnMinute = (device.powerOnTime % 100).coerceIn(0, 59)
+        powerOffHour = (device.powerOffTime / 100).coerceIn(0, 23)
+        powerOffMinute = (device.powerOffTime % 100).coerceIn(0, 59)
+    }
+
     val selectedSensor = sensors.firstOrNull { it.id == device.sensorId }
+    val selectedSensorName = selectedSensor?.displayName?.takeIf { it.isNotBlank() }
+        ?: device.sensorId.takeIf { it.isNotBlank() }
     val deviceType = device.type.lowercase()
     val isHeat = deviceType.contains("heat")
     val isHumidity = deviceType.contains("humid")
     val supportsSensorRange = isHeat || isHumidity
     val isLight = deviceType.contains("light")
-    val rangeLabel = if (isHumidity) "Humidity" else "Temperature"
     val rangeUnit = if (isHumidity) "%" else "°C"
     val hasSensor = device.sensorId.isNotBlank()
+    val canUseAuto = isLight || (supportsSensorRange && hasSensor)
+
+    val currentMode = when {
+        device.controlModeAuto -> OutletControlMode.AUTO
+        device.desiredState -> OutletControlMode.ON
+        else -> OutletControlMode.OFF
+    }
+
+    val savedPowerOnFormatted = "%02d:%02d".format(
+        (device.powerOnTime / 100).coerceIn(0, 23),
+        (device.powerOnTime % 100).coerceIn(0, 59)
+    )
+    val savedPowerOffFormatted = "%02d:%02d".format(
+        (device.powerOffTime / 100).coerceIn(0, 23),
+        (device.powerOffTime % 100).coerceIn(0, 59)
+    )
+    val powerOnTime = (powerOnHour * 100) + powerOnMinute
+    val powerOffTime = (powerOffHour * 100) + powerOffMinute
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -1226,7 +1307,7 @@ private fun DeviceStatusCard(
     ) {
         Column(
             modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1238,7 +1319,8 @@ private fun DeviceStatusCard(
                 ) {
                     Text(
                         device.name.ifBlank { device.id },
-                        style = MaterialTheme.typography.titleSmall
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold
                     )
                     Text(
                         device.type.ifBlank { "Device" },
@@ -1246,29 +1328,35 @@ private fun DeviceStatusCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                Column(horizontalAlignment = Alignment.End) {
+
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (device.actualState) Color(0xFFE6F4EA) else Color(0xFFECEFF1)
+                ) {
                     Text(
-                        if (device.actualState) "ON" else "OFF",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = if (device.actualState) Color(0xFF2E7D32)
-                        else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        when {
-                            isLight && device.controlModeAuto -> "Scheduled"
-                            isLight -> "Manual"
-                            device.controlModeAuto -> "Automatic"
-                            hasSensor -> "Manual override"
-                            else -> "Manual"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        text = if (device.actualState) "ON" else "OFF",
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = if (device.actualState) Color(0xFF1E7E34) else Color(0xFF546E7A)
                     )
                 }
+
                 Spacer(Modifier.width(4.dp))
                 IconButton(
+                    onClick = onMoveClick,
+                    modifier = Modifier.size(34.dp)
+                ) {
+                    Icon(
+                        Icons.Default.SwapHoriz,
+                        contentDescription = "Move or unassign device",
+                        tint = Color(0xFF2E5939),
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+                IconButton(
                     onClick = onRemoveClick,
-                    modifier = Modifier.size(36.dp)
+                    modifier = Modifier.size(34.dp)
                 ) {
                     Icon(
                         Icons.Default.Delete,
@@ -1285,24 +1373,125 @@ private fun DeviceStatusCard(
                 }
             }
 
+            ThreePositionModeSwitch(
+                selectedMode = currentMode,
+                autoEnabled = canUseAuto,
+                onModeSelected = { newMode ->
+                    modeHint = null
+                    onModeSelected(newMode)
+                },
+                onAutoUnavailableClick = {
+                    expanded = true
+                    modeHint = if (supportsSensorRange) {
+                        "Connect a sensor below to enable Auto mode."
+                    } else {
+                        "Auto mode is not supported for this device type."
+                    }
+                }
+            )
+
+            Text(
+                text = modeHint ?: when {
+                    isLight && currentMode == OutletControlMode.AUTO ->
+                        "Daily schedule: $savedPowerOnFormatted – $savedPowerOffFormatted"
+                    isLight ->
+                        "Manual lighting control • Expand to edit schedule"
+                    currentMode == OutletControlMode.AUTO && selectedSensorName != null ->
+                        "Auto via $selectedSensorName (${device.sensorThresholdLow}–${device.sensorThresholdHigh} $rangeUnit)"
+                    hasSensor && selectedSensorName != null ->
+                        "Manual override • Linked to $selectedSensorName"
+                    supportsSensorRange ->
+                        "Manual control • Expand to link a sensor for Auto"
+                    else ->
+                        "Manual control"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = if (modeHint != null) {
+                    Color(0xFF7A5600)
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                }
+            )
+
             if (expanded) {
                 HorizontalDivider()
-                Text("Device Specifications", style = MaterialTheme.typography.titleSmall)
-                Text("Outlet ID: ${device.id}", style = MaterialTheme.typography.bodySmall)
-                if (device.gpio >= 0) {
-                    Text("GPIO Pin: ${device.gpio}", style = MaterialTheme.typography.bodySmall)
-                }
-                Text(
-                    "Actual state: ${if (device.actualState) "ON" else "OFF"}",
-                    style = MaterialTheme.typography.bodySmall
-                )
-                Text(
-                    "Desired state: ${if (device.desiredState) "ON" else "OFF"}",
-                    style = MaterialTheme.typography.bodySmall
-                )
 
-                if (!isLight) {
-                    HorizontalDivider()
+                if (isLight) {
+                    Text(
+                        "Daily Lighting Schedule",
+                        style = MaterialTheme.typography.titleSmall
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Power ON", style = MaterialTheme.typography.labelLarge)
+                            Text(
+                                "%02d:%02d".format(powerOnHour, powerOnMinute),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = Color(0xFF2E5939)
+                            )
+                            WheelTimePicker(
+                                hour = powerOnHour,
+                                minute = powerOnMinute,
+                                onTimeChange = { hour, minute ->
+                                    powerOnHour = hour
+                                    powerOnMinute = minute
+                                    scheduleSavedMessage = false
+                                }
+                            )
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text("Power OFF", style = MaterialTheme.typography.labelLarge)
+                            Text(
+                                "%02d:%02d".format(powerOffHour, powerOffMinute),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = Color(0xFF2E5939)
+                            )
+                            WheelTimePicker(
+                                hour = powerOffHour,
+                                minute = powerOffMinute,
+                                onTimeChange = { hour, minute ->
+                                    powerOffHour = hour
+                                    powerOffMinute = minute
+                                    scheduleSavedMessage = false
+                                }
+                            )
+                        }
+                    }
+
+                    Text(
+                        "Scroll the hour and minute wheels to choose a time. Times use the 24-hour clock, and the schedule repeats daily when set to AUTO.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    if (scheduleSavedMessage) {
+                        Text(
+                            "Lighting schedule saved.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFF2E7D32)
+                        )
+                    }
+
+                    Button(
+                        onClick = {
+                            onSaveLightingSchedule(
+                                device.controlModeAuto,
+                                powerOnTime,
+                                powerOffTime
+                            )
+                            scheduleSavedMessage = true
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFF2E5939)
+                        )
+                    ) {
+                        Text("Save Lighting Schedule")
+                    }
+                } else {
                     Text("Connected Sensor", style = MaterialTheme.typography.titleSmall)
                     Box {
                         OutlinedButton(
@@ -1310,9 +1499,7 @@ private fun DeviceStatusCard(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
-                                selectedSensor?.displayName?.takeIf { it.isNotBlank() }
-                                    ?: device.sensorId.takeIf { it.isNotBlank() }
-                                    ?: "Select a sensor"
+                                selectedSensorName ?: "Select a sensor"
                             )
                         }
                         DropdownMenu(
@@ -1332,58 +1519,12 @@ private fun DeviceStatusCard(
                                         Text(sensor.displayName.ifBlank { sensor.id })
                                     },
                                     onClick = {
+                                        modeHint = null
                                         onSensorSelected(sensor.id)
                                         sensorMenuExpanded = false
                                     }
                                 )
                             }
-                        }
-                    }
-
-                    if (hasSensor) {
-                        if (supportsSensorRange) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(
-                                        "Automatic control",
-                                        style = MaterialTheme.typography.titleSmall
-                                    )
-                                    Text(
-                                        if (device.controlModeAuto) {
-                                            "The sensor controls this device."
-                                        } else {
-                                            "Manual override is active."
-                                        },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                Switch(
-                                    checked = !device.controlModeAuto,
-                                    onCheckedChange = { manualOverride ->
-                                        onAutomaticModeChanged(!manualOverride)
-                                    }
-                                )
-                            }
-                            Text(
-                                "Manual override",
-                                style = MaterialTheme.typography.labelMedium
-                            )
-                            Text(
-                                "Turn this on to disable automatic control and operate the device manually.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        } else {
-                            Text(
-                                "Sensor-based range control is not configured for this device type. " +
-                                        "It remains in manual mode.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
                         }
                     }
 
@@ -1395,9 +1536,9 @@ private fun DeviceStatusCard(
                         )
                         Text(
                             if (isHeat) {
-                                "The heat pad turns on below the minimum temperature and off above the maximum."
+                                "In AUTO mode, the heat pad turns on below the minimum temperature and off above the maximum."
                             } else {
-                                "The humidifier turns on below the minimum humidity and off above the maximum."
+                                "In AUTO mode, the humidifier turns on below the minimum humidity and off above the maximum."
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1496,19 +1637,33 @@ private fun DeviceStatusCard(
                         }
                     } else if (supportsSensorRange) {
                         Text(
-                            "Assign a sensor to configure automatic control and its operating range.",
+                            "Assign a sensor above to enable Auto mode and configure its operating range.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        Text(
+                            "Sensor-based automatic control is not configured for this device type.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                } else {
-                    HorizontalDivider()
-                    Text(
-                        "Lighting devices do not use sensors. Configure their daily power ON and OFF schedule in Environmental Controls above.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
                 }
+
+                HorizontalDivider()
+                Text("Device Specifications", style = MaterialTheme.typography.titleSmall)
+                Text("Outlet ID: ${device.id}", style = MaterialTheme.typography.bodySmall)
+                if (device.gpio >= 0) {
+                    Text("GPIO Pin: ${device.gpio}", style = MaterialTheme.typography.bodySmall)
+                }
+                Text(
+                    "Actual state: ${if (device.actualState) "ON" else "OFF"}",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                Text(
+                    "Desired state: ${if (device.desiredState) "ON" else "OFF"}",
+                    style = MaterialTheme.typography.bodySmall
+                )
             }
         }
     }

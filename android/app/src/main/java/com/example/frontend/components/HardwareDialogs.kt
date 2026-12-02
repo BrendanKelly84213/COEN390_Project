@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.dp
 import com.example.frontend.data.AvailableOutlet
 import com.example.frontend.data.AvailableSensor
 import com.example.frontend.data.SupportedSensorModel
+import com.example.frontend.data.Terrarium
 import kotlinx.coroutines.delay
 
 private val HardwareGreen = Color(0xFF2E5939)
@@ -1088,6 +1089,244 @@ fun AddSensorDialog(
                     } else {
                         Text(confirmLabel, color = HardwareGreen)
                     }
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(
+                enabled = !isSubmitting,
+                onClick = onDismiss
+            ) {
+                Text("Cancel")
+            }
+        }
+    )
+}
+
+// ---------------------------------------------------------
+// ASSIGN / MOVE / UNASSIGN TERRARIUM DIALOG
+// Lets the user associate hardware with a terrarium, move it
+// between terrariums, or disassociate it while keeping its
+// physical wiring registered on the controller box.
+// ---------------------------------------------------------
+@Composable
+fun TerrariumAssignmentDialog(
+    itemName: String,
+    itemSubtitle: String,
+    currentTerrariumId: String,
+    terrariums: List<Terrarium>,
+    isSubmitting: Boolean = false,
+    errorMessage: String? = null,
+    onDismiss: () -> Unit,
+    onAssignOrMove: (targetTerrariumId: String) -> Unit,
+    onUnassign: () -> Unit,
+) {
+    var selectedTerrariumId by remember(currentTerrariumId) {
+        mutableStateOf(currentTerrariumId)
+    }
+
+    val dialogTitle = if (currentTerrariumId.isBlank()) {
+        "Assign to Terrarium"
+    } else {
+        "Move or Unassign"
+    }
+
+    val confirmLabel = when {
+        selectedTerrariumId.isBlank() -> "Unassign"
+        currentTerrariumId.isBlank() -> "Assign"
+        else -> "Move"
+    }
+
+    AlertDialog(
+        onDismissRequest = {
+            if (!isSubmitting) onDismiss()
+        },
+        title = {
+            Text(
+                text = dialogTitle,
+                color = HardwareGreen,
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = HardwareCardColor,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = itemName,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = HardwareGreen
+                        )
+                        if (itemSubtitle.isNotBlank()) {
+                            Text(
+                                text = itemSubtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color.DarkGray
+                            )
+                        }
+                    }
+                }
+
+                Text(
+                    text = "Choose a terrarium to associate this hardware with, or unassign it to keep it wired to the controller box.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color.DarkGray
+                )
+
+                val unassignedSelected = selectedTerrariumId.isBlank()
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (unassignedSelected) Color(0xFFE7F0E8) else HardwareCardColor,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(
+                            width = if (unassignedSelected) 1.5.dp else 1.dp,
+                            color = if (unassignedSelected) HardwareGreen else Color(0xFFD5DED6),
+                            shape = RoundedCornerShape(12.dp)
+                        )
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(enabled = !isSubmitting) {
+                            selectedTerrariumId = ""
+                        }
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(
+                            selected = unassignedSelected,
+                            onClick = { if (!isSubmitting) selectedTerrariumId = "" },
+                            colors = RadioButtonDefaults.colors(selectedColor = HardwareGreen)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (currentTerrariumId.isBlank()) {
+                                    "Unassigned (Current)"
+                                } else {
+                                    "Unassigned (Controller Box)"
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFF1F2A22)
+                            )
+                            Text(
+                                text = "Keep wired to controller without a terrarium",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color.DarkGray
+                            )
+                        }
+                    }
+                }
+
+                if (terrariums.isEmpty()) {
+                    Text(
+                        text = "No terrariums found yet. Create a terrarium first to assign hardware.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.Gray
+                    )
+                } else {
+                    terrariums.forEach { terrarium ->
+                        val isSelected = selectedTerrariumId == terrarium.id
+                        val isCurrent = currentTerrariumId == terrarium.id
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (isSelected) Color(0xFFE7F0E8) else HardwareCardColor,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(
+                                    width = if (isSelected) 1.5.dp else 1.dp,
+                                    color = if (isSelected) HardwareGreen else Color(0xFFD5DED6),
+                                    shape = RoundedCornerShape(12.dp)
+                                )
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable(enabled = !isSubmitting) {
+                                    selectedTerrariumId = terrarium.id
+                                }
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                RadioButton(
+                                    selected = isSelected,
+                                    onClick = {
+                                        if (!isSubmitting) selectedTerrariumId = terrarium.id
+                                    },
+                                    colors = RadioButtonDefaults.colors(
+                                        selectedColor = HardwareGreen
+                                    )
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = terrarium.name.ifBlank { terrarium.id },
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color(0xFF1F2A22)
+                                    )
+                                    if (isCurrent) {
+                                        Text(
+                                            text = "Currently assigned",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = HardwareGreen
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (!errorMessage.isNullOrBlank()) {
+                    Text(
+                        text = errorMessage,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = !isSubmitting && selectedTerrariumId != currentTerrariumId,
+                onClick = {
+                    if (selectedTerrariumId.isBlank()) {
+                        onUnassign()
+                    } else {
+                        onAssignOrMove(selectedTerrariumId)
+                    }
+                }
+            ) {
+                if (isSubmitting) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp
+                    )
+                } else {
+                    Text(
+                        text = confirmLabel,
+                        color = if (selectedTerrariumId != currentTerrariumId) {
+                            HardwareGreen
+                        } else {
+                            Color.Gray
+                        }
+                    )
                 }
             }
         },
