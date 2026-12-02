@@ -24,15 +24,23 @@ data class AvailableSensor(
     val displayName: String,
     val busId: String,
     val i2cAddress: String,
-    val assignedTerrariumId: String
-)
+    val assignedTerrariumId: String,
+    val function: String = ""
+) {
+    val functionLabel: String
+        get() = function.ifBlank { model.ifBlank { "Sensor" } }
+}
 
 data class SupportedSensorModel(
     val id: String,
     val model: String,
     val i2cAddress: String,
+    val function: String = "",
     val type: String = "humidity|temperature"
-)
+) {
+    val functionLabel: String
+        get() = function.ifBlank { model }
+}
 
 class SensorRepository(
     private val firestore: FirebaseFirestore = FirebaseFirestore.getInstance(),
@@ -88,7 +96,10 @@ class SensorRepository(
 
                 val models = snapshot?.documents.orEmpty()
                     .mapNotNull { toSupportedSensorModel(it) }
-                    .sortedBy { it.model.lowercase() }
+                    .sortedWith(
+                        compareBy<SupportedSensorModel> { it.functionLabel.lowercase() }
+                            .thenBy { it.model.lowercase() }
+                    )
 
                 onUpdate(models)
             }
@@ -110,6 +121,10 @@ class SensorRepository(
             ?: parseI2cAddressField(document, "address")
             ?: defaultI2cAddressForModel(normalizedModel)
 
+        val sensorFunction = document.getString("function")
+            ?.trim()
+            .orEmpty()
+
         val sensorType = document.getString("type")
             ?.trim()
             ?.takeIf { it.isNotBlank() }
@@ -119,6 +134,7 @@ class SensorRepository(
             id = document.id,
             model = normalizedModel,
             i2cAddress = rawAddress,
+            function = sensorFunction,
             type = sensorType
         )
     }
@@ -148,6 +164,7 @@ class SensorRepository(
         row: Int,
         i2cAddress: String = defaultI2cAddressForModel(model),
         sensorType: String = "humidity|temperature",
+        sensorFunction: String = "",
         onSuccess: (String) -> Unit,
         onError: (Exception) -> Unit
     ) {
@@ -177,6 +194,7 @@ class SensorRepository(
         val normalizedAddress = i2cAddress.trim()
             .ifBlank { defaultI2cAddressForModel(trimmedModel) }
         val normalizedType = sensorType.trim().ifBlank { "humidity|temperature" }
+        val normalizedFunction = sensorFunction.trim()
 
         val columnReferences = (0..3).map { r ->
             r to availableSensorsCollection().document("sensor_${column}${r}")
@@ -186,6 +204,7 @@ class SensorRepository(
         val sensorData = hashMapOf(
             "display_name" to trimmedName,
             "model" to trimmedModel,
+            "function" to normalizedFunction,
             "bus_id" to busId,
             "i2c_address" to normalizedAddress,
             "type" to normalizedType,
@@ -215,14 +234,19 @@ class SensorRepository(
                 val existingAddress = snapshot.getString("i2c_address") ?: ""
 
                 if (existingModel.equals(trimmedModel, ignoreCase = true)) {
+                    val label = if (normalizedFunction.isNotBlank()) {
+                        "$normalizedFunction ($trimmedModel)"
+                    } else {
+                        trimmedModel
+                    }
                     throw IllegalStateException(
-                        "A $trimmedModel sensor is already registered on bus $column."
+                        "A $label sensor is already registered in column $column."
                     )
                 }
 
                 if (existingAddress.equals(normalizedAddress, ignoreCase = true)) {
                     throw IllegalStateException(
-                        "I²C address $normalizedAddress is already in use on bus $column."
+                        "Another sensor using the same channel is already registered in column $column. Please choose a different column."
                     )
                 }
             }
@@ -252,6 +276,7 @@ class SensorRepository(
         row: Int,
         i2cAddress: String = defaultI2cAddressForModel(model),
         sensorType: String = "humidity|temperature",
+        sensorFunction: String = "",
         onSuccess: (String) -> Unit = {},
         onError: (Exception) -> Unit = {}
     ) {
@@ -287,6 +312,7 @@ class SensorRepository(
         val normalizedAddress = i2cAddress.trim()
             .ifBlank { defaultI2cAddressForModel(trimmedModel) }
         val normalizedType = sensorType.trim().ifBlank { "humidity|temperature" }
+        val normalizedFunction = sensorFunction.trim()
 
         val terrariumReference = terrariumsCollection.document(terrariumId)
         val columnReferences = (0..3).map { r ->
@@ -298,8 +324,10 @@ class SensorRepository(
         val inventoryData = hashMapOf(
             "display_name" to trimmedName,
             "model" to trimmedModel,
+            "function" to normalizedFunction,
             "bus_id" to busId,
             "i2c_address" to normalizedAddress,
+            "type" to normalizedType,
             "column" to column,
             "row" to row,
             "assigned_terrarium_id" to terrariumId,
@@ -310,6 +338,7 @@ class SensorRepository(
         val assignmentData = hashMapOf(
             "display_name" to trimmedName,
             "model" to trimmedModel,
+            "function" to normalizedFunction,
             "bus_id" to busId,
             "i2c_address" to normalizedAddress,
             "type" to normalizedType,
@@ -353,14 +382,19 @@ class SensorRepository(
                 val existingAddress = snapshot.getString("i2c_address") ?: ""
 
                 if (existingModel.equals(trimmedModel, ignoreCase = true)) {
+                    val label = if (normalizedFunction.isNotBlank()) {
+                        "$normalizedFunction ($trimmedModel)"
+                    } else {
+                        trimmedModel
+                    }
                     throw IllegalStateException(
-                        "A $trimmedModel sensor is already registered on bus $column."
+                        "A $label sensor is already registered in column $column."
                     )
                 }
 
                 if (existingAddress.equals(normalizedAddress, ignoreCase = true)) {
                     throw IllegalStateException(
-                        "I²C address $normalizedAddress is already in use on bus $column."
+                        "Another sensor using the same channel is already registered in column $column. Please choose a different column."
                     )
                 }
             }
@@ -489,6 +523,7 @@ class SensorRepository(
             val sensorData = hashMapOf(
                 "display_name" to (inventory.getString("display_name") ?: sensorId),
                 "model" to (inventory.getString("model") ?: ""),
+                "function" to (inventory.getString("function") ?: ""),
                 "bus_id" to (inventory.getString("bus_id") ?: "0"),
                 "i2c_address" to (inventory.getString("i2c_address") ?: "Unknown"),
                 "type" to (inventory.getString("type")?.takeIf { it.isNotBlank() }
@@ -611,6 +646,7 @@ class SensorRepository(
             val sensorData = hashMapOf<String, Any>(
                 "display_name" to (inventory.getString("display_name") ?: sensorId),
                 "model" to (inventory.getString("model") ?: ""),
+                "function" to (inventory.getString("function") ?: ""),
                 "bus_id" to (inventory.getString("bus_id") ?: "0"),
                 "i2c_address" to (inventory.getString("i2c_address") ?: "Unknown"),
                 "type" to (inventory.getString("type")?.takeIf { it.isNotBlank() }
@@ -811,6 +847,75 @@ class SensorRepository(
     }
 
     // --------------------------------------------------
+    // LISTEN TO SENSORS FOR A SINGLE TERRARIUM
+    // Avoids collectionGroup scans when viewing one terrarium.
+    // --------------------------------------------------
+
+    fun listenToTerrariumSensors(
+        terrariumId: String,
+        onUpdate: (List<SensorReading>) -> Unit,
+        onError: (Exception) -> Unit
+    ): ListenerRegistration {
+        if (terrariumId.isBlank()) {
+            onUpdate(emptyList())
+            return ListenerRegistration {}
+        }
+
+        val uid = try {
+            currentUserId()
+        } catch (e: Exception) {
+            onError(e)
+            return ListenerRegistration {}
+        }
+
+        return terrariumSensors(terrariumId)
+            .whereEqualTo("userId", uid)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    onError(error)
+                    return@addSnapshotListener
+                }
+
+                val readings = snapshot?.documents
+                    ?.mapNotNull { toSensorReading(it) }
+                    ?: emptyList()
+
+                onUpdate(readings)
+            }
+    }
+
+    // --------------------------------------------------
+    // LISTEN TO A SINGLE SENSOR DOCUMENT
+    // --------------------------------------------------
+
+    fun listenToSensor(
+        terrariumId: String,
+        sensorId: String,
+        onUpdate: (SensorReading?) -> Unit,
+        onError: (Exception) -> Unit
+    ): ListenerRegistration {
+        if (terrariumId.isBlank() || sensorId.isBlank()) {
+            onUpdate(null)
+            return ListenerRegistration {}
+        }
+
+        return terrariumSensors(terrariumId)
+            .document(sensorId)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    onError(error)
+                    return@addSnapshotListener
+                }
+
+                val reading = snapshot
+                    ?.takeIf { it.exists() }
+                    ?.let { toSensorReading(it) }
+
+                onUpdate(reading)
+            }
+    }
+
+    // --------------------------------------------------
     // LISTEN TO SENSOR HISTORY
     // --------------------------------------------------
 
@@ -982,7 +1087,8 @@ class SensorRepository(
             busId = document.getString("bus_id") ?: "0",
             i2cAddress = document.getString("i2c_address") ?: "Unknown",
             assignedTerrariumId =
-                document.getString("assigned_terrarium_id") ?: ""
+                document.getString("assigned_terrarium_id") ?: "",
+            function = document.getString("function") ?: ""
         )
     }
 
@@ -1006,7 +1112,9 @@ class SensorRepository(
             temperatureC = doubleField(document, "temperature_c"),
             humidityPct = doubleField(document, "humidity_pct"),
             recordedAt = document.getTimestamp("timestamp")?.toDate(),
-            displayName = document.getString("display_name") ?: ""
+            displayName = document.getString("display_name") ?: "",
+            model = document.getString("model") ?: "",
+            function = document.getString("function") ?: ""
         )
     }
 

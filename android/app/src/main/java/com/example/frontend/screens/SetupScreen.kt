@@ -139,22 +139,25 @@ fun SetupScreen(
         }
     }
 
-    DisposableEffect(sensorRepository) {
-        val listener = sensorRepository?.listenToSupportedSensors(
-            onUpdate = {
-                supportedSensorModels = it
-                isLoadingSupportedSensors = false
-            },
-            onError = {
-                isLoadingSupportedSensors = false
-            }
-        )
-        if (sensorRepository == null) {
+    DisposableEffect(sensorRepository, showAddSensorDialog) {
+        if (!showAddSensorDialog) {
+            onDispose {}
+        } else if (sensorRepository == null) {
             isLoadingSupportedSensors = false
-        }
-
-        onDispose {
-            listener?.remove()
+            onDispose {}
+        } else {
+            val listener = sensorRepository.listenToSupportedSensors(
+                onUpdate = {
+                    supportedSensorModels = it
+                    isLoadingSupportedSensors = false
+                },
+                onError = {
+                    isLoadingSupportedSensors = false
+                }
+            )
+            onDispose {
+                listener.remove()
+            }
         }
     }
 
@@ -198,24 +201,30 @@ fun SetupScreen(
         }
     }
 
-    val switchableOutlets = outlets
-        .filter { it.switchable }
-        .sortedWith(
-            compareBy<AvailableOutlet> { it.powerSource }
-                .thenBy { it.physicalRow }
-                .thenBy { it.physicalColumn }
-        )
-
-    val wallOutlets = switchableOutlets.filter {
-        it.powerSource == "WALL"
+    val terrariumNamesById = remember(terrariums) {
+        terrariums.associate { it.id to it.name }
     }
 
-    val lowPowerOutlets = switchableOutlets.filter {
-        it.powerSource == "LOW_POWER"
+    val switchableOutlets = remember(outlets) {
+        outlets
+            .filter { it.switchable }
+            .sortedWith(
+                compareBy<AvailableOutlet> { it.powerSource }
+                    .thenBy { it.physicalRow }
+                    .thenBy { it.physicalColumn }
+            )
     }
 
-    val assignedOutletCount = switchableOutlets.count {
-        it.assignedTerrariumId.isNotBlank()
+    val wallOutlets = remember(switchableOutlets) {
+        switchableOutlets.filter { it.powerSource == "WALL" }
+    }
+
+    val lowPowerOutlets = remember(switchableOutlets) {
+        switchableOutlets.filter { it.powerSource == "LOW_POWER" }
+    }
+
+    val assignedOutletCount = remember(switchableOutlets) {
+        switchableOutlets.count { it.assignedTerrariumId.isNotBlank() }
     }
 
     // ---------------------------------------------------------
@@ -360,17 +369,15 @@ fun SetupScreen(
 
                                 else -> {
                                     sensors.forEach { sensor ->
-                                        val assignedTerrarium =
-                                            terrariums.firstOrNull {
-                                                it.id == sensor.assignedTerrariumId
-                                            }
+                                        val assignedTerrariumName =
+                                            terrariumNamesById[sensor.assignedTerrariumId]
 
                                         val assignmentName = when {
                                             sensor.assignedTerrariumId.isBlank() ->
                                                 "Not assigned"
 
-                                            assignedTerrarium != null ->
-                                                assignedTerrarium.name
+                                            assignedTerrariumName != null ->
+                                                assignedTerrariumName
 
                                             else ->
                                                 "Terrarium: ${sensor.assignedTerrariumId}"
@@ -500,9 +507,7 @@ fun SetupScreen(
                             switchableOutlets.forEach { outlet ->
                                 SetupOutletCard(
                                     outlet = outlet,
-                                    terrariumName = terrariums.firstOrNull {
-                                        it.id == outlet.assignedTerrariumId
-                                    }?.name,
+                                    terrariumName = terrariumNamesById[outlet.assignedTerrariumId],
                                     onClick = {
                                         if (outlet.assignedTerrariumId.isNotBlank()) {
                                             onTerrariumClick(outlet.assignedTerrariumId)
@@ -555,7 +560,7 @@ fun SetupScreen(
                 showAddSensorDialog = false
                 addSensorError = null
             },
-            onAddNew = { model, displayName, column, row, i2cAddress, sensorType ->
+            onAddNew = { model, displayName, column, row, i2cAddress, sensorType, sensorFunction ->
                 if (sensorRepository == null) {
                     addSensorError = "Sensor repository is unavailable."
                 } else {
@@ -568,6 +573,7 @@ fun SetupScreen(
                         row = row,
                         i2cAddress = i2cAddress,
                         sensorType = sensorType,
+                        sensorFunction = sensorFunction,
                         onSuccess = {
                             isAddingSensor = false
                             showAddSensorDialog = false
@@ -632,7 +638,15 @@ fun SetupScreen(
     sensorToAssign?.let { sensor ->
         TerrariumAssignmentDialog(
             itemName = sensor.displayName.ifBlank { sensor.id },
-            itemSubtitle = "${sensor.model.ifBlank { "Sensor" }} • Bus ${sensor.busId} (${sensor.i2cAddress})",
+            itemSubtitle = buildString {
+                append(sensor.functionLabel)
+                if (sensor.model.isNotBlank() &&
+                    !sensor.model.equals(sensor.functionLabel, ignoreCase = true)
+                ) {
+                    append(" • ")
+                    append(sensor.model)
+                }
+            },
             currentTerrariumId = sensor.assignedTerrariumId,
             terrariums = terrariums,
             isSubmitting = isUpdatingAssignment,
@@ -696,7 +710,7 @@ fun SetupScreen(
         TerrariumAssignmentDialog(
             itemName = outlet.name.ifBlank { outlet.id },
             itemSubtitle = "${outlet.type.ifBlank { "Device" }} • " +
-                    "${if (outlet.powerSource == "LOW_POWER") "5V / Low Power" else "Wall Power"} • GPIO ${outlet.gpio}",
+                    if (outlet.powerSource == "LOW_POWER") "5V / Low Power" else "Wall Power",
             currentTerrariumId = outlet.assignedTerrariumId,
             terrariums = terrariums,
             isSubmitting = isUpdatingAssignment,
@@ -944,12 +958,6 @@ private fun SetupOutletCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
-            Text(
-                "GPIO: ${outlet.gpio}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-
             HorizontalDivider()
 
             Row(
@@ -1082,27 +1090,24 @@ private fun SensorSetupCard(
             }
 
             Text(
-                "Sensor ID: ${sensor.id}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                sensor.functionLabel,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium
             )
 
-            Text("Model: ${sensor.model.ifBlank { "Not specified" }}")
-            Text("Assigned to: $terrariumName")
+            if (sensor.model.isNotBlank() &&
+                !sensor.model.equals(sensor.functionLabel, ignoreCase = true)
+            ) {
+                Text(
+                    sensor.model,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
 
             HorizontalDivider()
 
-            Text(
-                "Bus: ${sensor.busId}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-
-            Text(
-                "I²C Address: ${sensor.i2cAddress}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Text("Assigned to: $terrariumName")
 
             Row(
                 modifier = Modifier.fillMaxWidth(),

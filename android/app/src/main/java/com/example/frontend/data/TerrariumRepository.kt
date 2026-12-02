@@ -74,8 +74,7 @@ class TerrariumRepository(
         if (uid.isNullOrBlank()) {
             onUpdate(emptyList())
 
-            return firestore.collection("_empty_listener")
-                .addSnapshotListener { _, _ -> }
+            return ListenerRegistration {}
         }
 
         return collection

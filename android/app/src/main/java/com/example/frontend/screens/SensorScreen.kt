@@ -1,6 +1,8 @@
 package com.example.frontend.screens
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
@@ -112,13 +114,11 @@ fun SensorScreen(
 
         if (repository != null) {
 
-            sensorListener = repository.listenToLatest(
-                onUpdate = { readings ->
-                    sensor = readings.firstOrNull {
-                        it.id == sensorId &&
-                                it.terrariumId == terrariumId
-                    }
-
+            sensorListener = repository.listenToSensor(
+                terrariumId = terrariumId,
+                sensorId = sensorId,
+                onUpdate = { reading ->
+                    sensor = reading
                     errorMessage = null
                 },
                 onError = { exception ->
@@ -288,10 +288,13 @@ fun SensorScreen(
 
                         HorizontalDivider()
 
+                        if (sensor!!.function.isNotBlank()) {
+                            InfoRow("Function", sensor!!.function)
+                        }
+                        if (sensor!!.model.isNotBlank()) {
+                            InfoRow("Model", sensor!!.model)
+                        }
                         InfoRow("Sensor ID", sensor!!.id)
-                        InfoRow("Terrarium ID", sensor!!.terrariumId)
-                        InfoRow("I²C Address", sensor!!.address)
-                        InfoRow("Bus Number", sensor!!.busNum.toString())
                     }
                 }
 
@@ -334,15 +337,25 @@ fun SensorScreen(
 
                     } else {
 
-                        Column(
+                        val historyDateFormat = remember {
+                            SimpleDateFormat(
+                                "MMM dd, yyyy - HH:mm:ss",
+                                Locale.getDefault()
+                            )
+                        }
+
+                        LazyColumn(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(240.dp)
-                                .verticalScroll(rememberScrollState()),
+                                .height(240.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
 
-                            history.forEach { measurement ->
+                            items(
+                                items = history,
+                                key = { it.id },
+                                contentType = { "measurement" }
+                            ) { measurement ->
 
                                 Column(
                                     modifier = Modifier
@@ -352,10 +365,7 @@ fun SensorScreen(
 
                                     Text(
                                         text = measurement.recordedAt?.let {
-                                            SimpleDateFormat(
-                                                "MMM dd, yyyy - HH:mm:ss",
-                                                Locale.getDefault()
-                                            ).format(it)
+                                            historyDateFormat.format(it)
                                         } ?: "Unknown date",
                                         style = MaterialTheme.typography.labelMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant

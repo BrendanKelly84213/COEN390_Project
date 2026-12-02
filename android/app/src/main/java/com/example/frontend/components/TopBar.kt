@@ -11,11 +11,21 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
-import android.util.Log
 
 import com.example.frontend.data.SensorAlert
-import com.example.frontend.data.SensorRepository
 import com.example.frontend.ui.theme.LocalAppColors
+
+data class AppAlertsState(
+    val alertsEnabled: Boolean = false,
+    val alerts: List<SensorAlert> = emptyList(),
+    val onDismissAlert: ((SensorAlert, onSuccess: () -> Unit) -> Unit)? = null
+)
+
+/**
+ * Provided once at the app root in [com.example.frontend.navigation.AppNavigation]
+ * so individual screens do not open duplicate Firestore alert listeners on every navigation.
+ */
+val LocalAppAlerts = compositionLocalOf<AppAlertsState?> { null }
 
 @Composable
 fun TopBar(
@@ -24,55 +34,14 @@ fun TopBar(
     onSettingsClick: (() -> Unit)? = null,
     onLogoutClick: (() -> Unit)? = null
 ) {
-    val sensorRepository = remember { SensorRepository() }
+    val sharedAlerts = LocalAppAlerts.current
+    val alertsEnabled = sharedAlerts?.alertsEnabled ?: false
+    val alerts = sharedAlerts?.alerts ?: emptyList()
 
-    var alertsEnabled by remember { mutableStateOf(true) }
-    var alerts by remember { mutableStateOf<List<SensorAlert>>(emptyList()) }
     var showAlerts by remember { mutableStateOf(false) }
 
-    // Listen to the saved alert preference.
-    DisposableEffect(sensorRepository) {
-        val preferenceListener =
-            sensorRepository.listenToAlertPreference(
-                onUpdate = { enabled ->
-                    alertsEnabled = enabled
-
-                    if (!enabled) {
-                        alerts = emptyList()
-                        showAlerts = false
-                    }
-                },
-                onError = { error ->
-                    Log.e("TopBar", "Failed to read alert preference", error)
-                }
-            )
-
-        onDispose {
-            preferenceListener.remove()
-        }
-    }
-
-    // Only listen for alerts when alerts are enabled.
-    DisposableEffect(sensorRepository, alertsEnabled) {
-        if (alertsEnabled && onTerrariumClick != null) {
-            val alertListener = sensorRepository.listenToAlerts(
-                onUpdate = { updatedAlerts ->
-                    alerts = updatedAlerts
-                },
-                onError = { error ->
-                    Log.e("TopBar", "Failed to load alerts", error)
-                }
-            )
-
-            onDispose {
-                alertListener.remove()
-            }
-        } else {
-            alerts = emptyList()
-            showAlerts = false
-
-            onDispose { }
-        }
+    if (!alertsEnabled && showAlerts) {
+        showAlerts = false
     }
 
     Surface(
@@ -190,21 +159,14 @@ fun TopBar(
                                     },
                                     onClick = {
                                         showAlerts = false
-
-                                        sensorRepository.deleteAlert(
-                                            terrariumId = alert.terrariumId,
-                                            alertId = alert.id,
-                                            onSuccess = {
+                                        val dismiss = sharedAlerts.onDismissAlert
+                                        if (dismiss != null) {
+                                            dismiss(alert) {
                                                 onTerrariumClick(alert.terrariumId)
-                                            },
-                                            onError = { error ->
-                                                Log.e(
-                                                    "TopBar",
-                                                    "Failed to delete selected alert",
-                                                    error
-                                                )
                                             }
-                                        )
+                                        } else {
+                                            onTerrariumClick(alert.terrariumId)
+                                        }
                                     }
                                 )
 

@@ -215,8 +215,7 @@ fun AddPhysicalDeviceDialog(
                                     )
                                     Text(
                                         "${outlet.type.ifBlank { "Device" }} • " +
-                                                "${if (outlet.powerSource == "LOW_POWER") "5V / Low Power" else "Wall Power"} • " +
-                                                "GPIO ${outlet.gpio}",
+                                                if (outlet.powerSource == "LOW_POWER") "5V / Low Power" else "Wall Power",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -493,12 +492,6 @@ fun AddPhysicalDeviceDialog(
                             style = MaterialTheme.typography.bodySmall
                         )
                     }
-
-                    Text(
-                        "GPIO: $gpio",
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
                 }
 
                 errorMessage?.let {
@@ -593,6 +586,7 @@ fun AddSensorDialog(
         row: Int,
         i2cAddress: String,
         sensorType: String,
+        sensorFunction: String,
     ) -> Unit,
     onAssignExisting: ((AvailableSensor) -> Unit)? = null,
 ) {
@@ -628,8 +622,6 @@ fun AddSensorDialog(
             }
         }
     }
-
-    val i2cAddress = selectedModel?.i2cAddress ?: "Select a sensor model"
 
     // Extract occupied matrix positions from registered sensor IDs.
     // Example: sensor_12 means column 1 (bus 1), row 2.
@@ -755,7 +747,15 @@ fun AddSensorDialog(
                                         fontWeight = FontWeight.Bold
                                     )
                                     Text(
-                                        "${sensor.model.ifBlank { "Sensor" }} • ${sensor.id} • Bus ${sensor.busId} (${sensor.i2cAddress})",
+                                        buildString {
+                                            append(sensor.functionLabel)
+                                            if (sensor.model.isNotBlank() &&
+                                                !sensor.model.equals(sensor.functionLabel, ignoreCase = true)
+                                            ) {
+                                                append(" • ")
+                                                append(sensor.model)
+                                            }
+                                        },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -807,17 +807,23 @@ fun AddSensorDialog(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         OutlinedTextField(
-                            value = selectedModel?.let { "${it.model} (${it.i2cAddress})" } ?: "",
+                            value = selectedModel?.let {
+                                if (it.function.isNotBlank() && !it.function.equals(it.model, ignoreCase = true)) {
+                                    "${it.function} (${it.model})"
+                                } else {
+                                    it.model
+                                }
+                            } ?: "",
                             onValueChange = {},
                             readOnly = true,
                             enabled = !isSubmitting && supportedSensors.isNotEmpty(),
-                            label = { Text("Sensor Model") },
+                            label = { Text("Sensor Function") },
                             placeholder = {
                                 Text(
                                     when {
                                         isLoadingModels -> "Loading supported sensors..."
                                         supportedSensors.isEmpty() -> "No supported sensors found"
-                                        else -> "Select a sensor model"
+                                        else -> "Select a sensor"
                                     }
                                 )
                             },
@@ -826,7 +832,7 @@ fun AddSensorDialog(
                                     expanded = modelDropdownExpanded
                                 )
                             },
-                            isError = validationError == "Select a sensor model.",
+                            isError = validationError == "Select a sensor.",
                             modifier = Modifier
                                 .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable)
                                 .fillMaxWidth()
@@ -841,14 +847,18 @@ fun AddSensorDialog(
                                     text = {
                                         Column {
                                             Text(
-                                                option.model,
+                                                option.functionLabel,
                                                 fontWeight = FontWeight.Medium
                                             )
-                                            Text(
-                                                "I²C Address: ${option.i2cAddress}",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
+                                            if (option.model.isNotBlank() &&
+                                                !option.model.equals(option.functionLabel, ignoreCase = true)
+                                            ) {
+                                                Text(
+                                                    option.model,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
                                         }
                                     },
                                     onClick = {
@@ -867,7 +877,7 @@ fun AddSensorDialog(
 
                     if (!isLoadingModels && supportedSensors.isEmpty()) {
                         Text(
-                            "No supported sensor models were found in Firestore (supported_sensors).",
+                            "No supported sensors were found.",
                             color = MaterialTheme.colorScheme.error,
                             style = MaterialTheme.typography.bodySmall
                         )
@@ -875,7 +885,7 @@ fun AddSensorDialog(
 
                     if (conflictInSelectedColumn && selectedModel != null) {
                         Text(
-                            "A ${selectedModel!!.model} sensor (or address ${selectedModel!!.i2cAddress}) is already registered on Bus $selectedColumn.",
+                            "Another ${selectedModel!!.functionLabel} (${selectedModel!!.model}) sensor is already connected in Column $selectedColumn. Choose a different column.",
                             color = MaterialTheme.colorScheme.error,
                             style = MaterialTheme.typography.bodySmall
                         )
@@ -891,7 +901,7 @@ fun AddSensorDialog(
                     )
 
                     Text(
-                        "Each column is a separate I²C bus. Two sensors of the same model or I²C address cannot share a column.",
+                        "Two sensors of the same model cannot share a column. Choose any open port in a different column.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -902,7 +912,7 @@ fun AddSensorDialog(
                     ) {
                         repeat(4) { column ->
                             Text(
-                                text = "Bus $column",
+                                text = "Col $column",
                                 modifier = Modifier.weight(1f),
                                 textAlign = TextAlign.Center,
                                 style = MaterialTheme.typography.labelMedium,
@@ -967,7 +977,7 @@ fun AddSensorDialog(
                                         Text(
                                             when {
                                                 isOccupied -> "In Use"
-                                                columnConflict -> "Same Bus"
+                                                columnConflict -> "Same Col"
                                                 selected -> "Selected"
                                                 else -> "Open"
                                             },
@@ -990,33 +1000,30 @@ fun AddSensorDialog(
                     ) {
                         Column(
                             modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Text(
-                                "I²C Bus (Column): ${
-                                    if (selectedColumn >= 0) selectedColumn else "Not selected"
-                                }"
+                                text = "Function: ${selectedModel?.functionLabel ?: "Not selected"}",
+                                fontWeight = FontWeight.Medium
                             )
 
-                            Text("I²C Address (from model): $i2cAddress")
+                            Text(
+                                text = "Model: ${selectedModel?.model ?: "Not selected"}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
 
                             Text(
-                                "Matrix Position: ${
+                                text = "Port Position: ${
                                     if (selectedColumn >= 0 && selectedRow >= 0) {
                                         "($selectedColumn, $selectedRow)"
                                     } else {
                                         "Not selected"
                                     }
-                                }"
+                                }",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-
-                            if (selectedColumn >= 0 && selectedRow >= 0) {
-                                Text(
-                                    "Generated Sensor ID: sensor_${selectedColumn}${selectedRow}",
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                            }
                         }
                     }
                 }
@@ -1058,7 +1065,7 @@ fun AddSensorDialog(
                             }
 
                             chosenModel == null -> {
-                                validationError = "Select a sensor model."
+                                validationError = "Select a sensor."
                             }
 
                             selectedColumn !in 0..3 || selectedRow !in 0..3 -> {
@@ -1072,7 +1079,7 @@ fun AddSensorDialog(
 
                             hasBusConflict(selectedColumn, chosenModel) -> {
                                 validationError =
-                                    "A ${chosenModel.model} sensor (or address ${chosenModel.i2cAddress}) is already registered on Bus $selectedColumn."
+                                    "Another ${chosenModel.functionLabel} (${chosenModel.model}) sensor is already connected in Column $selectedColumn. Choose a different column."
                             }
 
                             else -> {
@@ -1082,7 +1089,8 @@ fun AddSensorDialog(
                                     selectedColumn,
                                     selectedRow,
                                     chosenModel.i2cAddress,
-                                    chosenModel.type
+                                    chosenModel.type,
+                                    chosenModel.function
                                 )
                             }
                         }
