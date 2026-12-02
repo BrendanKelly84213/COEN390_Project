@@ -1,98 +1,146 @@
 package com.example.frontend.data
 
-import android.util.Log
-import com.example.frontend.components.DEFAULT_LIVESTREAM_URL
-import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
 
-/**
- * Resolves the active livestream URL from Firestore in real time so that
- * ephemeral Cloudflare Quick Tunnel (`*.trycloudflare.com`) restarts do not
- * require rebuilding the app.
- *
- * Resolution priority:
- * 1. `terrariums/{terrariumId}` field `livestream_url` (or `streamUrl` / `stream_url`)
- * 2. `settings/livestream` field `url` (or `livestream_url` / `streamUrl`)
- * 3. [DEFAULT_LIVESTREAM_URL] fallback
- */
+data class LivestreamConfig(
+    val url: String,
+    val terrariumId: String
+)
+
 class LivestreamRepository(
     private val firestore: FirebaseFirestore = FirebaseFirestore.getInstance()
 ) {
+    private val livestreamRef =
+        firestore.collection("settings").document("livestream")
 
-    fun listenToStreamUrl(
-        terrariumId: String,
-        onUpdate: (String) -> Unit,
-        onError: (Exception) -> Unit = {}
+    // Android-owned assignment document; the Raspberry Pi document is read-only.
+    private val assignmentRef =
+        firestore.collection("settings").document("livestream_assignment")
+
+    fun listenToStream(
+        onUpdate: (LivestreamConfig?) -> Unit,
+        onError: (Exception) -> Unit
     ): ListenerRegistration {
-        var terrariumUrl: String? = null
-        var globalUrl: String? = null
-        var lastEmitted: String? = null
-
-        fun emitResolved() {
-            val resolved = terrariumUrl?.takeIf { it.isNotBlank() }
-                ?: globalUrl?.takeIf { it.isNotBlank() }
-                ?: DEFAULT_LIVESTREAM_URL
-            if (resolved != lastEmitted) {
-                lastEmitted = resolved
-                onUpdate(resolved)
-            }
-        }
-
-        val globalListener = firestore
-            .collection(SETTINGS_COLLECTION)
-            .document(LIVESTREAM_DOCUMENT)
-            .addSnapshotListener { snapshot, error ->
-                if (error != null) {
-                    Log.w(TAG, "Failed listening to $SETTINGS_COLLECTION/$LIVESTREAM_DOCUMENT", error)
-                    onError(error)
-                    emitResolved()
-                    return@addSnapshotListener
-                }
-                globalUrl = extractUrl(snapshot)
-                emitResolved()
+        return assignmentRef.addSnapshotListener { snapshot, exception ->
+            if (exception != null) {
+                onError(exception)
+                return@addSnapshotListener
             }
 
-        val terrariumListener: ListenerRegistration? =
-            if (terrariumId.isNotBlank()) {
-                firestore
-                    .collection(TERRARIUMS_COLLECTION)
-                    .document(terrariumId)
-                    .addSnapshotListener { snapshot, error ->
-                        if (error != null) {
-                            Log.w(TAG, "Failed listening to terrarium livestream URL", error)
-                            emitResolved()
-                            return@addSnapshotListener
-                        }
-                        terrariumUrl = extractUrl(snapshot)
-                        emitResolved()
-                    }
+            if (snapshot == null || !snapshot.exists()) {
+                onUpdate(null)
+                return@addSnapshotListener
+            }
+
+            val terrariumId = snapshot.getString("terrariumId").orEmpty()
+            val url = snapshot.getString("url").orEmpty()
+
+            if (terrariumId.isBlank() || url.isBlank()) {
+                onUpdate(null)
             } else {
-                null
+                onUpdate(LivestreamConfig(url = url, terrariumId = terrariumId))
             }
-
-        return ListenerRegistration {
-            globalListener.remove()
-            terrariumListener?.remove()
         }
     }
 
-    private fun extractUrl(snapshot: DocumentSnapshot?): String? {
-        if (snapshot == null || !snapshot.exists()) return null
-        for (field in URL_FIELDS) {
-            val value = snapshot.getString(field)?.trim()
-            if (!value.isNullOrBlank()) {
-                return value
-            }
+    fun enableLivestream(
+        terrariumId: String,
+        onSuccess: () -> Unit,
+        onError: (Exception) -> Unit
+    ) {
+        if (terrariumId.isBlank()) {
+            onError(IllegalArgumentException("Terrarium ID is missing."))
+            return
         }
-        return null
+
+        firestore.runTransaction { transaction ->
+            val piSnapshot = transaction.get(livestreamRef)
+            val assignmentSnapshot = transaction.get(assignmentRef)
+
+            val terrariumRef =
+                firestore.collection("terrariums").document(terrariumId)
+            val terrariumSnapshot = transaction.get(terrariumRef)
+
+            if (!terrariumSnapshot.exists()) {
+                throw IllegalStateException("The selected terrarium does not exist.")
+            }
+
+            val hlsUrl = piSnapshot.getString("hls_url")
+                ?.trim()
+                ?.takeIf {
+                    it.startsWith("https://", ignoreCase = true) ||
+                            it.startsWith("http://", ignoreCase = true)
+                }
+                ?: throw IllegalStateException(
+                    "The Raspberry Pi livestream URL is not available. Make sure the Raspberry Pi is running."
+                )
+
+            val assignedTerrariumId =
+                assignmentSnapshot.getString("terrariumId").orEmpty()
+
+            if (assignedTerrariumId.isNotBlank() &&
+                assignedTerrariumId != terrariumId
+            ) {
+                throw IllegalStateException(
+                    "The camera is already assigned to another terrarium. Disable it there first."
+                )
+            }
+
+            transaction.update(terrariumRef, "livestream_url", hlsUrl)
+            transaction.set(
+                assignmentRef,
+                mapOf(
+                    "terrariumId" to terrariumId,
+                    "url" to hlsUrl,
+                    "updated_at" to FieldValue.serverTimestamp()
+                )
+            )
+            null
+        }.addOnSuccessListener {
+            onSuccess()
+        }.addOnFailureListener { exception ->
+            onError(exception)
+        }
     }
 
-    companion object {
-        private const val TAG = "LivestreamRepository"
-        private const val SETTINGS_COLLECTION = "settings"
-        private const val LIVESTREAM_DOCUMENT = "livestream"
-        private const val TERRARIUMS_COLLECTION = "terrariums"
-        private val URL_FIELDS = listOf("livestream_url", "streamUrl", "stream_url", "url")
+    fun removeStream(
+        terrariumId: String,
+        onSuccess: () -> Unit,
+        onError: (Exception) -> Unit
+    ) {
+        firestore.runTransaction { transaction ->
+            val assignmentSnapshot = transaction.get(assignmentRef)
+
+            val terrariumRef =
+                firestore.collection("terrariums").document(terrariumId)
+            val terrariumSnapshot = transaction.get(terrariumRef)
+
+            if (!terrariumSnapshot.exists()) {
+                throw IllegalStateException("The selected terrarium does not exist.")
+            }
+
+            val assignedTerrariumId =
+                assignmentSnapshot.getString("terrariumId").orEmpty()
+
+            if (assignedTerrariumId != terrariumId) {
+                throw IllegalStateException(
+                    "This terrarium does not currently own the camera."
+                )
+            }
+
+            transaction.update(
+                terrariumRef,
+                "livestream_url",
+                FieldValue.delete()
+            )
+            transaction.delete(assignmentRef)
+            null
+        }.addOnSuccessListener {
+            onSuccess()
+        }.addOnFailureListener { exception ->
+            onError(exception)
+        }
     }
 }

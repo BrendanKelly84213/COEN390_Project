@@ -26,7 +26,8 @@ fun TerrariumCard(
     modifier: Modifier = Modifier,
     onClick: () -> Unit = {},
     onDeleteClick: () -> Unit = {},
-    onRenameSensor: (String, String) -> Unit = { _, _ -> }
+    onRenameSensor: (String, String) -> Unit = { _, _ -> },
+    livestreamUrl: String? = null
 ) {
     var sensorToRename by remember {
         mutableStateOf<SensorReading?>(null)
@@ -73,36 +74,16 @@ fun TerrariumCard(
                 }
             }
 
-            // Livestream thumbnail
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(110.dp),
-                shape = RoundedCornerShape(12.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = Color(0xFF2E5939)
+            // Actual livestream preview.
+            // Only shown for the terrarium assigned to the camera.
+            if (!livestreamUrl.isNullOrBlank()) {
+                LivestreamPlayer(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(150.dp),
+                    streamUrl = livestreamUrl,
+                    onExpandClick = onClick
                 )
-            ) {
-                Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Text(
-                            text = "▶",
-                            color = Color.White,
-                            style = MaterialTheme.typography.headlineMedium
-                        )
-
-                        Text(
-                            text = "Live Stream",
-                            color = Color.White,
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                    }
-                }
             }
 
             // Individual sensor cards
@@ -143,8 +124,9 @@ fun TerrariumCard(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        text = sensor.displayName
-                                            .ifBlank { "no-name" },
+                                        text = sensor.displayName.ifBlank {
+                                            "no-name"
+                                        },
                                         style = MaterialTheme.typography.titleMedium,
                                         color = Color(0xFF2E5939),
                                         modifier = Modifier.weight(1f)
@@ -166,18 +148,11 @@ fun TerrariumCard(
                                     }
                                 }
 
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = sensor.id
-                                            .ifBlank { sensor.id },
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = Color(0xFF808080),
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
+                                Text(
+                                    text = sensor.id,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = Color(0xFF808080)
+                                )
 
                                 HorizontalDivider()
 
@@ -244,7 +219,9 @@ fun TerrariumCard(
                         value = editedName,
                         onValueChange = { editedName = it },
                         label = { Text("Sensor name") },
-                        placeholder = { Text("e.g. Heatpad, Left Side") },
+                        placeholder = {
+                            Text("e.g. Heatpad, Left Side")
+                        },
                         singleLine = true
                     )
                 }
@@ -252,7 +229,10 @@ fun TerrariumCard(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        onRenameSensor(sensor.id, editedName.trim())
+                        onRenameSensor(
+                            sensor.id,
+                            editedName.trim()
+                        )
                         sensorToRename = null
                     },
                     enabled = editedName.isNotBlank()

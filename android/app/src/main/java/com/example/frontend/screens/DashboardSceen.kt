@@ -23,6 +23,8 @@ import com.example.frontend.data.Terrarium
 import com.example.frontend.data.TerrariumRepository
 import com.example.frontend.ui.theme.lightGreen
 import kotlinx.coroutines.delay
+import com.example.frontend.data.LivestreamRepository
+import com.example.frontend.data.LivestreamConfig
 
 @Composable
 fun DashboardScreen(
@@ -68,6 +70,13 @@ fun DashboardScreen(
         SensorRepository()
     }
 
+    val livestreamRepository = remember {
+        LivestreamRepository()
+    }
+
+    var livestreamConfig by remember {
+        mutableStateOf<LivestreamConfig?>(null)
+    }
 
 
     // ---------------------------------------------------------
@@ -89,6 +98,28 @@ fun DashboardScreen(
 
             onDispose {
                 terrariumListener.remove()
+            }
+        }
+
+        if (previewSensors == null) {
+            DisposableEffect(livestreamRepository) {
+                val livestreamListener =
+                    livestreamRepository.listenToStream(
+                        onUpdate = { config ->
+                            livestreamConfig = config
+                        },
+                        onError = { error ->
+                            Log.e(
+                                "DashboardScreen",
+                                "Livestream listener failed",
+                                error
+                            )
+                        }
+                    )
+
+                onDispose {
+                    livestreamListener.remove()
+                }
             }
         }
 
@@ -230,9 +261,16 @@ fun DashboardScreen(
                         terrariumName = terrarium.name,
                         readings = terrariumSensors,
                         modifier = Modifier.fillMaxWidth(),
+
+                        // Only the assigned terrarium receives the stream URL.
+                        livestreamUrl = livestreamConfig
+                            ?.takeIf { it.terrariumId == terrarium.id }
+                            ?.url,
+
                         onClick = {
                             onTerrariumClick(terrarium.id)
                         },
+
                         onDeleteClick = {
                             if (terrariumSensors.isNotEmpty()) {
                                 showSensorWarning = true
@@ -240,6 +278,7 @@ fun DashboardScreen(
                                 showDeleteConfirmation = true
                             }
                         },
+
                         onRenameSensor = { sensorId, newName ->
                             sensorRepository.renameSensor(
                                 terrariumId = terrarium.id,
