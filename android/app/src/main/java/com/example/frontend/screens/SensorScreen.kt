@@ -18,8 +18,8 @@ import com.example.frontend.data.SensorThresholds
 import com.example.frontend.components.TopBar
 import com.example.frontend.data.SensorReading
 import com.example.frontend.data.SensorRepository
-import com.example.frontend.ui.theme.sageGreen
 import com.example.frontend.ui.theme.FrontendTheme
+import com.example.frontend.ui.theme.LocalAppColors
 import com.example.frontend.data.Measurement
 
 import androidx.compose.material.icons.Icons
@@ -193,7 +193,7 @@ fun SensorScreen(
     }
 
     Scaffold(
-        containerColor = sageGreen,
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopBar(
                 onBackClick = onBackClick,
@@ -400,7 +400,7 @@ fun SensorScreen(
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(
-                    containerColor = sageGreen
+                    containerColor = MaterialTheme.colorScheme.surface
                 )
             ) {
                 Column(
@@ -619,7 +619,8 @@ fun SensorScreen(
                         },
                         modifier = Modifier.fillMaxWidth(),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = Color(0xFF2E5939)
+                            containerColor = LocalAppColors.current.actionButton,
+                            contentColor = Color.White
                         )
                     ) {
                         Text("Save Changes")

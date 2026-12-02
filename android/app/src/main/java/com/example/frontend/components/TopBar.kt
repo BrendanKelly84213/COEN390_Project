@@ -15,6 +15,7 @@ import android.util.Log
 
 import com.example.frontend.data.SensorAlert
 import com.example.frontend.data.SensorRepository
+import com.example.frontend.ui.theme.LocalAppColors
 
 @Composable
 fun TopBar(
@@ -75,7 +76,7 @@ fun TopBar(
     }
 
     Surface(
-        color = Color(0xFF2E5939),
+        color = LocalAppColors.current.brandBar,
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
@@ -183,7 +184,7 @@ fun TopBar(
                                                     else -> "${alert.type} Alert"
                                                 },
                                                 style = MaterialTheme.typography.bodySmall,
-                                                color = Color(0xFF2E5939)
+                                                color = MaterialTheme.colorScheme.primary
                                             )
                                         }
                                     },
@@ -212,7 +213,7 @@ fun TopBar(
                                         modifier = Modifier.padding(
                                             horizontal = 12.dp
                                         ),
-                                        color = Color.LightGray
+                                        color = MaterialTheme.colorScheme.outlineVariant
                                     )
                                 }
                             }

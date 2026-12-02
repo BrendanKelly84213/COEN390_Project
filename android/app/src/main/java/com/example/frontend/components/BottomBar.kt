@@ -9,8 +9,7 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
-
-private val BarGreen = Color(0xFF2E5939)
+import com.example.frontend.ui.theme.LocalAppColors
 
 @Composable
 fun BottomBar(
@@ -20,7 +19,7 @@ fun BottomBar(
     onSettingsClick: () -> Unit,
 ) {
     NavigationBar(
-        containerColor = BarGreen,
+        containerColor = LocalAppColors.current.brandBar,
         contentColor = Color.White
     ) {
 
@@ -64,7 +63,7 @@ private fun navigationItemColors() =
     NavigationBarItemDefaults.colors(
         selectedIconColor = Color.White,
         selectedTextColor = Color.White,
-        unselectedIconColor = Color.LightGray,
-        unselectedTextColor = Color.LightGray,
-        indicatorColor = Color(0xFF477653)
+        unselectedIconColor = Color.White.copy(alpha = 0.72f),
+        unselectedTextColor = Color.White.copy(alpha = 0.72f),
+        indicatorColor = LocalAppColors.current.brandBarIndicator
     )

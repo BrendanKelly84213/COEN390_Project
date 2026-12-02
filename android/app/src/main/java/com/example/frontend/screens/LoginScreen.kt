@@ -1,6 +1,5 @@
 package com.example.frontend.screens
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
@@ -13,7 +12,6 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.example.frontend.ui.theme.FrontendTheme
-import com.example.frontend.ui.theme.sageGreen
 import kotlinx.coroutines.delay
 import androidx.activity.compose.BackHandler
 @Composable
@@ -39,14 +37,17 @@ fun LoginScreen(
     }
 
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(sageGreen)
-            .padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = MaterialTheme.colorScheme.background
     ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
         Text(
             text = "Monitor",
             style = MaterialTheme.typography.headlineLarge
@@ -195,6 +196,7 @@ fun LoginScreen(
             enabled = !isLoading
         ) {
             Text("Don't have an account? Sign Up")
+        }
         }
     }
 }

@@ -1,5 +1,6 @@
 package com.example.frontend.screens
 
+import android.os.Build
 import android.util.Log
 import android.widget.NumberPicker
 import androidx.compose.animation.animateColorAsState
@@ -22,6 +23,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -44,7 +46,7 @@ import com.example.frontend.data.TerrariumDevice
 import com.example.frontend.data.SensorReading
 import com.example.frontend.data.SensorRepository
 import com.example.frontend.data.TerrariumRepository
-import com.example.frontend.ui.theme.sageGreen
+import com.example.frontend.ui.theme.LocalAppColors
 import com.google.firebase.firestore.ListenerRegistration
 import kotlinx.coroutines.delay
 
@@ -227,7 +229,7 @@ fun TerrariumScreen(
     val canAddSensor = (hasOpenSensorSlot || unassignedSensors.isNotEmpty()) && !isAddingSensor
 
     Scaffold(
-        containerColor = sageGreen,
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopBar(
                 onBackClick = onBackClick,
@@ -256,7 +258,7 @@ fun TerrariumScreen(
                     Card(
                         modifier = Modifier.fillMaxWidth(),
                         colors = CardDefaults.cardColors(
-                            containerColor = Color(0xFFFFF8E1)
+                            containerColor = LocalAppColors.current.warningContainer
                         )
                     ) {
                         Column(
@@ -266,18 +268,21 @@ fun TerrariumScreen(
                             Text(
                                 "No Controller Linked",
                                 style = MaterialTheme.typography.titleSmall,
-                                color = Color(0xFF7A5600)
+                                color = LocalAppColors.current.warningTitle
                             )
                             Text(
                                 "Link this terrarium to a Raspberry Pi controller in Setup so your sensors and devices can communicate with it.",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = Color(0xFF5D4600)
+                                color = LocalAppColors.current.warningBody
                             )
                             TextButton(
                                 onClick = onAddSensorClick,
                                 contentPadding = PaddingValues(0.dp)
                             ) {
-                                Text("Go to Setup →", color = Color(0xFF2E5939))
+                                Text(
+                                    "Go to Setup →",
+                                    color = MaterialTheme.colorScheme.primary
+                                )
                             }
                         }
                     }
@@ -305,7 +310,7 @@ fun TerrariumScreen(
                             Text(
                                 text = "Camera ${assignedCamera.slot} • /${assignedCamera.streamPath}",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = Color(0xFF2E5939),
+                                color = MaterialTheme.colorScheme.primary,
                                 fontWeight = FontWeight.SemiBold
                             )
                         }
@@ -380,7 +385,8 @@ fun TerrariumScreen(
                                 },
                                 enabled = !isEnablingLivestream && availableSlotCount > 0,
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = Color(0xFF2E5939)
+                                    containerColor = LocalAppColors.current.actionButton,
+                                    contentColor = Color.White
                                 )
                             ) {
                                 Text("Assign Camera")
@@ -404,7 +410,8 @@ fun TerrariumScreen(
                         },
                         enabled = canAddDevice,
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = Color(0xFF2E5939)
+                            containerColor = LocalAppColors.current.actionButton,
+                            contentColor = Color.White
                         )
                     ) {
                         Text("＋ Add Device")
@@ -535,14 +542,18 @@ fun TerrariumScreen(
                                 ) {
                                     Text(
                                         "Or delete permanently from controller",
-                                        color = if (isCurrentlyOn) Color.Gray else MaterialTheme.colorScheme.error,
+                                        color = if (isCurrentlyOn) {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        } else {
+                                            MaterialTheme.colorScheme.error
+                                        },
                                         style = MaterialTheme.typography.bodySmall
                                     )
                                 }
                                 if (isCurrentlyOn) {
                                     Text(
                                         "Turn this device OFF first if you want to delete it permanently.",
-                                        color = Color.Gray,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         style = MaterialTheme.typography.bodySmall
                                     )
                                 }
@@ -576,7 +587,7 @@ fun TerrariumScreen(
                                         strokeWidth = 2.dp
                                     )
                                 } else {
-                                    Text("Unassign", color = Color(0xFF2E5939))
+                                    Text("Unassign", color = MaterialTheme.colorScheme.primary)
                                 }
                             }
                         },
@@ -605,7 +616,8 @@ fun TerrariumScreen(
                             showAddSensorDialog = true
                         },
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = Color(0xFF2E5939)
+                            containerColor = LocalAppColors.current.actionButton,
+                            contentColor = Color.White
                         ),
                         enabled = canAddSensor
                     ) {
@@ -672,7 +684,7 @@ fun TerrariumScreen(
                                 Icon(
                                     Icons.Default.SwapHoriz,
                                     contentDescription = "Move or unassign sensor",
-                                    tint = Color(0xFF2E5939),
+                                    tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -792,7 +804,7 @@ fun TerrariumScreen(
                                         strokeWidth = 2.dp
                                     )
                                 } else {
-                                    Text("Unassign", color = Color(0xFF2E5939))
+                                    Text("Unassign", color = MaterialTheme.colorScheme.primary)
                                 }
                             }
                         },
@@ -1156,8 +1168,8 @@ private fun ThreePositionModeSwitch(
             .fillMaxWidth()
             .height(40.dp)
             .clip(RoundedCornerShape(20.dp))
-            .background(Color(0xFFE9EEE9))
-            .border(1.dp, Color(0xFFCBD6CD), RoundedCornerShape(20.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(20.dp))
             .padding(3.dp),
         horizontalArrangement = Arrangement.spacedBy(3.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -1170,7 +1182,7 @@ private fun ThreePositionModeSwitch(
                 !isSelected -> Color.Transparent
                 mode == OutletControlMode.OFF -> Color(0xFF546E7A)
                 mode == OutletControlMode.ON -> Color(0xFF2E7D32)
-                else -> Color(0xFF2E5939)
+                else -> LocalAppColors.current.actionButton
             }
             val bgColor by animateColorAsState(
                 targetValue = targetBgColor,
@@ -1179,8 +1191,8 @@ private fun ThreePositionModeSwitch(
 
             val targetTextColor = when {
                 isSelected -> Color.White
-                !isModeEnabled -> Color(0xFF8C978E)
-                else -> Color(0xFF2B382E)
+                !isModeEnabled -> LocalAppColors.current.disabledContent
+                else -> MaterialTheme.colorScheme.onSurface
             }
             val textColor by animateColorAsState(
                 targetValue = targetTextColor,
@@ -1219,6 +1231,7 @@ private fun WheelTimePicker(
     minute: Int,
     onTimeChange: (Int, Int) -> Unit
 ) {
+    val textColorArgb = MaterialTheme.colorScheme.onSurface.toArgb()
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.Center,
@@ -1233,6 +1246,9 @@ private fun WheelTimePicker(
                     minValue = 0
                     maxValue = 23
                     wrapSelectorWheel = true
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        textColor = textColorArgb
+                    }
                     setFormatter { value -> "%02d".format(value) }
                     setOnValueChangedListener { _, _, newValue ->
                         onTimeChange(newValue, minute)
@@ -1240,6 +1256,9 @@ private fun WheelTimePicker(
                 }
             },
             update = { picker ->
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    picker.textColor = textColorArgb
+                }
                 if (picker.value != hour) picker.value = hour
                 picker.setOnValueChangedListener { _, _, newValue ->
                     onTimeChange(newValue, minute)
@@ -1256,6 +1275,9 @@ private fun WheelTimePicker(
                     minValue = 0
                     maxValue = 59
                     wrapSelectorWheel = true
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        textColor = textColorArgb
+                    }
                     setFormatter { value -> "%02d".format(value) }
                     setOnValueChangedListener { _, _, newValue ->
                         onTimeChange(hour, newValue)
@@ -1263,6 +1285,9 @@ private fun WheelTimePicker(
                 }
             },
             update = { picker ->
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    picker.textColor = textColorArgb
+                }
                 if (picker.value != minute) picker.value = minute
                 picker.setOnValueChangedListener { _, _, newValue ->
                     onTimeChange(hour, newValue)
@@ -1413,14 +1438,22 @@ private fun DeviceStatusCard(
 
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = if (device.actualState) Color(0xFFE6F4EA) else Color(0xFFECEFF1)
+                    color = if (device.actualState) {
+                        LocalAppColors.current.statusOnBg
+                    } else {
+                        LocalAppColors.current.statusOffBg
+                    }
                 ) {
                     Text(
                         text = if (device.actualState) "ON" else "OFF",
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
-                        color = if (device.actualState) Color(0xFF1E7E34) else Color(0xFF546E7A)
+                        color = if (device.actualState) {
+                            LocalAppColors.current.statusOnText
+                        } else {
+                            LocalAppColors.current.statusOffText
+                        }
                     )
                 }
 
@@ -1432,7 +1465,7 @@ private fun DeviceStatusCard(
                     Icon(
                         Icons.Default.SwapHoriz,
                         contentDescription = "Move or unassign device",
-                        tint = Color(0xFF2E5939),
+                        tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(19.dp)
                     )
                 }
@@ -1489,7 +1522,7 @@ private fun DeviceStatusCard(
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = if (modeHint != null) {
-                    Color(0xFF7A5600)
+                    LocalAppColors.current.warningTitle
                 } else {
                     MaterialTheme.colorScheme.onSurfaceVariant
                 }
@@ -1512,7 +1545,7 @@ private fun DeviceStatusCard(
                             Text(
                                 "%02d:%02d".format(powerOnHour, powerOnMinute),
                                 style = MaterialTheme.typography.titleMedium,
-                                color = Color(0xFF2E5939)
+                                color = MaterialTheme.colorScheme.primary
                             )
                             WheelTimePicker(
                                 hour = powerOnHour,
@@ -1529,7 +1562,7 @@ private fun DeviceStatusCard(
                             Text(
                                 "%02d:%02d".format(powerOffHour, powerOffMinute),
                                 style = MaterialTheme.typography.titleMedium,
-                                color = Color(0xFF2E5939)
+                                color = MaterialTheme.colorScheme.primary
                             )
                             WheelTimePicker(
                                 hour = powerOffHour,
@@ -1553,7 +1586,7 @@ private fun DeviceStatusCard(
                         Text(
                             "Lighting schedule saved.",
                             style = MaterialTheme.typography.bodySmall,
-                            color = Color(0xFF2E7D32)
+                            color = LocalAppColors.current.statusOnText
                         )
                     }
 
@@ -1568,7 +1601,8 @@ private fun DeviceStatusCard(
                         },
                         modifier = Modifier.fillMaxWidth(),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = Color(0xFF2E5939)
+                            containerColor = LocalAppColors.current.actionButton,
+                            contentColor = Color.White
                         )
                     ) {
                         Text("Save Lighting Schedule")
@@ -1712,7 +1746,8 @@ private fun DeviceStatusCard(
                             },
                             modifier = Modifier.fillMaxWidth(),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = Color(0xFF2E5939)
+                                containerColor = LocalAppColors.current.actionButton,
+                                contentColor = Color.White
                             )
                         ) {
                             Text("Save Operating Range")
@@ -1817,7 +1852,7 @@ private fun ControllerCameraDialog(
         title = {
             Text(
                 text = if (currentSlot > 0) "Change Camera Feed" else "Assign Camera Feed",
-                color = Color(0xFF2E5939),
+                color = MaterialTheme.colorScheme.primary,
                 fontWeight = FontWeight.Bold
             )
         },
@@ -1850,18 +1885,18 @@ private fun ControllerCameraDialog(
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = when {
-                            usedByOther -> Color(0xFFF0F0F0)
-                            isSelected -> Color(0xFFE7F0E8)
-                            else -> Color(0xFFF5F7F4)
+                            usedByOther -> LocalAppColors.current.disabledSurface
+                            isSelected -> LocalAppColors.current.selectedCardBackground
+                            else -> MaterialTheme.colorScheme.surfaceContainer
                         },
                         modifier = Modifier
                             .fillMaxWidth()
                             .border(
                                 width = if (isSelected) 1.5.dp else 1.dp,
                                 color = when {
-                                    usedByOther -> Color(0xFFD6D6D6)
-                                    isSelected -> Color(0xFF2E5939)
-                                    else -> Color(0xFFD5DED6)
+                                    usedByOther -> MaterialTheme.colorScheme.outlineVariant
+                                    isSelected -> MaterialTheme.colorScheme.primary
+                                    else -> MaterialTheme.colorScheme.outlineVariant
                                 },
                                 shape = RoundedCornerShape(12.dp)
                             )
@@ -1891,7 +1926,7 @@ private fun ControllerCameraDialog(
                                     }
                                 },
                                 colors = RadioButtonDefaults.colors(
-                                    selectedColor = Color(0xFF2E5939)
+                                    selectedColor = MaterialTheme.colorScheme.primary
                                 )
                             )
                             Column(modifier = Modifier.weight(1f)) {
@@ -1899,7 +1934,11 @@ private fun ControllerCameraDialog(
                                     text = "Camera $slot",
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = if (usedByOther) Color.Gray else Color(0xFF1F2A22)
+                                    color = if (usedByOther) {
+                                        LocalAppColors.current.disabledContent
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    }
                                 )
                                 Text(
                                     text = when {
@@ -1909,7 +1948,11 @@ private fun ControllerCameraDialog(
                                         else -> "Available • default: /$defaultPathForSlot"
                                     },
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = if (usedByOther) Color.Gray else Color.DarkGray
+                                    color = if (usedByOther) {
+                                        LocalAppColors.current.disabledContent
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
                                 )
                             }
                         }
@@ -1945,7 +1988,7 @@ private fun ControllerCameraDialog(
                             validationError = null
                         }
                     ) {
-                        Text("Use controller default", color = Color(0xFF2E5939))
+                        Text("Use controller default", color = MaterialTheme.colorScheme.primary)
                     }
                     TextButton(
                         enabled = !isSubmitting,
@@ -1956,13 +1999,13 @@ private fun ControllerCameraDialog(
                             validationError = null
                         }
                     ) {
-                        Text("Use /cam", color = Color(0xFF2E5939))
+                        Text("Use /cam", color = MaterialTheme.colorScheme.primary)
                     }
                 }
 
                 Surface(
                     shape = RoundedCornerShape(10.dp),
-                    color = Color(0xFFF5F7F4),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -1972,7 +2015,7 @@ private fun ControllerCameraDialog(
                         Text(
                             text = "Resolved HLS URL",
                             style = MaterialTheme.typography.labelMedium,
-                            color = Color(0xFF2E5939),
+                            color = MaterialTheme.colorScheme.primary,
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
@@ -1983,7 +2026,7 @@ private fun ControllerCameraDialog(
                                 else -> "Enter a valid stream path (letters, numbers, -, _)."
                             },
                             style = MaterialTheme.typography.bodySmall,
-                            color = Color.DarkGray
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
@@ -2030,7 +2073,7 @@ private fun ControllerCameraDialog(
                 } else {
                     Text(
                         text = if (currentSlot > 0) "Save Camera" else "Assign",
-                        color = Color(0xFF2E5939)
+                        color = MaterialTheme.colorScheme.primary
                     )
                 }
             }

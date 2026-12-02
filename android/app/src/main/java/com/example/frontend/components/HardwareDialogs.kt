@@ -20,10 +20,9 @@ import com.example.frontend.data.AvailableOutlet
 import com.example.frontend.data.AvailableSensor
 import com.example.frontend.data.SupportedSensorModel
 import com.example.frontend.data.Terrarium
+import com.example.frontend.ui.theme.LocalAppColors
 import kotlinx.coroutines.delay
 
-private val HardwareGreen = Color(0xFF2E5939)
-private val HardwareCardColor = Color(0xFFF5F7F4)
 private const val MAX_NAME_LENGTH = 30
 
 private fun firstOpenOutletPosition(
@@ -170,7 +169,7 @@ fun AddPhysicalDeviceDialog(
                     Text(
                         "Select a previously registered device to assign to this terrarium.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = Color.Gray
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
 
                     unassignedOutlets.forEach { outlet ->
@@ -181,7 +180,7 @@ fun AddPhysicalDeviceDialog(
                                 .clip(RoundedCornerShape(10.dp))
                                 .border(
                                     width = if (isSelected) 2.dp else 1.dp,
-                                    color = if (isSelected) HardwareGreen
+                                    color = if (isSelected) MaterialTheme.colorScheme.primary
                                     else MaterialTheme.colorScheme.outlineVariant,
                                     shape = RoundedCornerShape(10.dp)
                                 )
@@ -189,7 +188,11 @@ fun AddPhysicalDeviceDialog(
                                     selectedExistingOutletId = outlet.id
                                 },
                             colors = CardDefaults.cardColors(
-                                containerColor = if (isSelected) Color(0xFFE9EEE8) else HardwareCardColor
+                                containerColor = if (isSelected) {
+                                    LocalAppColors.current.selectedCardBackground
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainer
+                                }
                             )
                         ) {
                             Row(
@@ -388,7 +391,7 @@ fun AddPhysicalDeviceDialog(
                                                                 MaterialTheme.colorScheme.surfaceVariant
 
                                                             selected ->
-                                                                HardwareGreen
+                                                                LocalAppColors.current.actionButton
 
                                                             else ->
                                                                 MaterialTheme.colorScheme.surface
@@ -397,7 +400,7 @@ fun AddPhysicalDeviceDialog(
                                                     .border(
                                                         width = 1.dp,
                                                         color = when {
-                                                            selected -> HardwareGreen
+                                                            selected -> MaterialTheme.colorScheme.primary
                                                             occupied -> MaterialTheme.colorScheme.outlineVariant
                                                             else -> MaterialTheme.colorScheme.outline
                                                         },
@@ -448,7 +451,7 @@ fun AddPhysicalDeviceDialog(
                                                     MaterialTheme.colorScheme.surfaceVariant
 
                                                 selected ->
-                                                    HardwareGreen
+                                                    LocalAppColors.current.actionButton
 
                                                 else ->
                                                     MaterialTheme.colorScheme.surface
@@ -457,7 +460,7 @@ fun AddPhysicalDeviceDialog(
                                         .border(
                                             width = 1.dp,
                                             color = when {
-                                                selected -> HardwareGreen
+                                                selected -> MaterialTheme.colorScheme.primary
                                                 occupied -> MaterialTheme.colorScheme.outlineVariant
                                                 else -> MaterialTheme.colorScheme.outline
                                             },
@@ -494,7 +497,7 @@ fun AddPhysicalDeviceDialog(
                     Text(
                         "GPIO: $gpio",
                         fontWeight = FontWeight.Bold,
-                        color = HardwareGreen
+                        color = MaterialTheme.colorScheme.primary
                     )
                 }
 
@@ -521,7 +524,7 @@ fun AddPhysicalDeviceDialog(
                             strokeWidth = 2.dp
                         )
                     } else {
-                        Text("Assign", color = HardwareGreen)
+                        Text("Assign", color = MaterialTheme.colorScheme.primary)
                     }
                 }
             } else {
@@ -546,7 +549,7 @@ fun AddPhysicalDeviceDialog(
                             strokeWidth = 2.dp
                         )
                     } else {
-                        Text(confirmLabel, color = HardwareGreen)
+                        Text(confirmLabel, color = MaterialTheme.colorScheme.primary)
                     }
                 }
             }
@@ -707,7 +710,7 @@ fun AddSensorDialog(
                     Text(
                         "Select a previously registered sensor to assign to this terrarium.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = Color.Gray
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
 
                     unassignedSensors.forEach { sensor ->
@@ -718,7 +721,7 @@ fun AddSensorDialog(
                                 .clip(RoundedCornerShape(10.dp))
                                 .border(
                                     width = if (isSelected) 2.dp else 1.dp,
-                                    color = if (isSelected) HardwareGreen
+                                    color = if (isSelected) MaterialTheme.colorScheme.primary
                                     else MaterialTheme.colorScheme.outlineVariant,
                                     shape = RoundedCornerShape(10.dp)
                                 )
@@ -726,7 +729,11 @@ fun AddSensorDialog(
                                     selectedExistingSensorId = sensor.id
                                 },
                             colors = CardDefaults.cardColors(
-                                containerColor = if (isSelected) Color(0xFFE9EEE8) else HardwareCardColor
+                                containerColor = if (isSelected) {
+                                    LocalAppColors.current.selectedCardBackground
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainer
+                                }
                             )
                         ) {
                             Row(
@@ -761,7 +768,7 @@ fun AddSensorDialog(
                         "Sensor Information",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
-                        color = HardwareGreen
+                        color = MaterialTheme.colorScheme.primary
                     )
 
                     OutlinedTextField(
@@ -880,13 +887,13 @@ fun AddSensorDialog(
                         "Select Physical Port",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
-                        color = HardwareGreen
+                        color = MaterialTheme.colorScheme.primary
                     )
 
                     Text(
                         "Each column is a separate I²C bus. Two sensors of the same model or I²C address cannot share a column.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = Color.Gray
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
 
                     Row(
@@ -900,7 +907,7 @@ fun AddSensorDialog(
                                 textAlign = TextAlign.Center,
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
-                                color = HardwareGreen
+                                color = MaterialTheme.colorScheme.primary
                             )
                         }
                     }
@@ -934,17 +941,17 @@ fun AddSensorDialog(
                                     contentPadding = PaddingValues(2.dp),
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = when {
-                                            selected -> HardwareGreen
-                                            isOccupied || columnConflict -> Color(0xFFD1D1D1)
-                                            else -> Color(0xFFE9EEE8)
+                                            selected -> LocalAppColors.current.actionButton
+                                            isOccupied || columnConflict -> LocalAppColors.current.disabledSurface
+                                            else -> MaterialTheme.colorScheme.surfaceVariant
                                         },
                                         contentColor = when {
                                             selected -> Color.White
-                                            isOccupied || columnConflict -> Color.Gray
-                                            else -> HardwareGreen
+                                            isOccupied || columnConflict -> LocalAppColors.current.disabledContent
+                                            else -> MaterialTheme.colorScheme.primary
                                         },
-                                        disabledContainerColor = Color(0xFFD1D1D1),
-                                        disabledContentColor = Color.Gray
+                                        disabledContainerColor = LocalAppColors.current.disabledSurface,
+                                        disabledContentColor = LocalAppColors.current.disabledContent
                                     )
                                 ) {
                                     Column(
@@ -977,7 +984,7 @@ fun AddSensorDialog(
 
                     Card(
                         colors = CardDefaults.cardColors(
-                            containerColor = HardwareCardColor
+                            containerColor = MaterialTheme.colorScheme.surfaceContainer
                         ),
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -1007,7 +1014,7 @@ fun AddSensorDialog(
                                 Text(
                                     "Generated Sensor ID: sensor_${selectedColumn}${selectedRow}",
                                     fontWeight = FontWeight.Bold,
-                                    color = HardwareGreen
+                                    color = MaterialTheme.colorScheme.primary
                                 )
                             }
                         }
@@ -1037,7 +1044,7 @@ fun AddSensorDialog(
                             strokeWidth = 2.dp
                         )
                     } else {
-                        Text("Assign", color = HardwareGreen)
+                        Text("Assign", color = MaterialTheme.colorScheme.primary)
                     }
                 }
             } else {
@@ -1087,7 +1094,7 @@ fun AddSensorDialog(
                             strokeWidth = 2.dp
                         )
                     } else {
-                        Text(confirmLabel, color = HardwareGreen)
+                        Text(confirmLabel, color = MaterialTheme.colorScheme.primary)
                     }
                 }
             }
@@ -1144,7 +1151,7 @@ fun TerrariumAssignmentDialog(
         title = {
             Text(
                 text = dialogTitle,
-                color = HardwareGreen,
+                color = MaterialTheme.colorScheme.primary,
                 fontWeight = FontWeight.Bold
             )
         },
@@ -1157,7 +1164,7 @@ fun TerrariumAssignmentDialog(
             ) {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = HardwareCardColor,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -1168,13 +1175,13 @@ fun TerrariumAssignmentDialog(
                             text = itemName,
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
-                            color = HardwareGreen
+                            color = MaterialTheme.colorScheme.primary
                         )
                         if (itemSubtitle.isNotBlank()) {
                             Text(
                                 text = itemSubtitle,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = Color.DarkGray
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
@@ -1183,18 +1190,26 @@ fun TerrariumAssignmentDialog(
                 Text(
                     text = "Choose a terrarium to associate this hardware with, or unassign it to keep it wired to the controller box.",
                     style = MaterialTheme.typography.bodySmall,
-                    color = Color.DarkGray
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
                 val unassignedSelected = selectedTerrariumId.isBlank()
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = if (unassignedSelected) Color(0xFFE7F0E8) else HardwareCardColor,
+                    color = if (unassignedSelected) {
+                        LocalAppColors.current.selectedCardBackground
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainer
+                    },
                     modifier = Modifier
                         .fillMaxWidth()
                         .border(
                             width = if (unassignedSelected) 1.5.dp else 1.dp,
-                            color = if (unassignedSelected) HardwareGreen else Color(0xFFD5DED6),
+                            color = if (unassignedSelected) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.outlineVariant
+                            },
                             shape = RoundedCornerShape(12.dp)
                         )
                         .clip(RoundedCornerShape(12.dp))
@@ -1211,7 +1226,9 @@ fun TerrariumAssignmentDialog(
                         RadioButton(
                             selected = unassignedSelected,
                             onClick = { if (!isSubmitting) selectedTerrariumId = "" },
-                            colors = RadioButtonDefaults.colors(selectedColor = HardwareGreen)
+                            colors = RadioButtonDefaults.colors(
+                                selectedColor = MaterialTheme.colorScheme.primary
+                            )
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
@@ -1222,12 +1239,12 @@ fun TerrariumAssignmentDialog(
                                 },
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.SemiBold,
-                                color = Color(0xFF1F2A22)
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
                                 text = "Keep wired to controller without a terrarium",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = Color.DarkGray
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
@@ -1237,7 +1254,7 @@ fun TerrariumAssignmentDialog(
                     Text(
                         text = "No terrariums found yet. Create a terrarium first to assign hardware.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = Color.Gray
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 } else {
                     terrariums.forEach { terrarium ->
@@ -1245,12 +1262,20 @@ fun TerrariumAssignmentDialog(
                         val isCurrent = currentTerrariumId == terrarium.id
                         Surface(
                             shape = RoundedCornerShape(12.dp),
-                            color = if (isSelected) Color(0xFFE7F0E8) else HardwareCardColor,
+                            color = if (isSelected) {
+                                LocalAppColors.current.selectedCardBackground
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainer
+                            },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .border(
                                     width = if (isSelected) 1.5.dp else 1.dp,
-                                    color = if (isSelected) HardwareGreen else Color(0xFFD5DED6),
+                                    color = if (isSelected) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.outlineVariant
+                                    },
                                     shape = RoundedCornerShape(12.dp)
                                 )
                                 .clip(RoundedCornerShape(12.dp))
@@ -1270,7 +1295,7 @@ fun TerrariumAssignmentDialog(
                                         if (!isSubmitting) selectedTerrariumId = terrarium.id
                                     },
                                     colors = RadioButtonDefaults.colors(
-                                        selectedColor = HardwareGreen
+                                        selectedColor = MaterialTheme.colorScheme.primary
                                     )
                                 )
                                 Column(modifier = Modifier.weight(1f)) {
@@ -1278,13 +1303,13 @@ fun TerrariumAssignmentDialog(
                                         text = terrarium.name.ifBlank { terrarium.id },
                                         style = MaterialTheme.typography.bodyMedium,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = Color(0xFF1F2A22)
+                                        color = MaterialTheme.colorScheme.onSurface
                                     )
                                     if (isCurrent) {
                                         Text(
                                             text = "Currently assigned",
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = HardwareGreen
+                                            color = MaterialTheme.colorScheme.primary
                                         )
                                     }
                                 }
@@ -1322,9 +1347,9 @@ fun TerrariumAssignmentDialog(
                     Text(
                         text = confirmLabel,
                         color = if (selectedTerrariumId != currentTerrariumId) {
-                            HardwareGreen
+                            MaterialTheme.colorScheme.primary
                         } else {
-                            Color.Gray
+                            MaterialTheme.colorScheme.onSurfaceVariant
                         }
                     )
                 }

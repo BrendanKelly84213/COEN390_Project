@@ -1,5 +1,6 @@
 package com.example.frontend.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -8,6 +9,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -16,13 +18,13 @@ import kotlinx.coroutines.delay
 
 import com.example.frontend.components.TopBar
 import com.example.frontend.data.UserRepository
+import com.example.frontend.ui.theme.LocalAppColors
+import com.example.frontend.ui.theme.ThemeMode
+import com.example.frontend.ui.theme.ThemePreferenceStore
 import com.google.firebase.auth.EmailAuthProvider
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.UserProfileChangeRequest
 import com.example.frontend.data.SensorRepository
-
-private val SettingsGreen = Color(0xFF2E5939)
-private val SettingsCardColor = Color(0xFFF5F7F4)
 
 @Composable
 fun SettingsScreen(
@@ -30,6 +32,8 @@ fun SettingsScreen(
     onTerrariumClick: (String) -> Unit = {},
     onApplicationInfoClick: () -> Unit = {}
 ) {
+    val context = LocalContext.current
+    val selectedThemeMode = ThemePreferenceStore.themeMode
     val auth = remember { FirebaseAuth.getInstance() }
     val userRepository = remember { UserRepository() }
 
@@ -118,121 +122,187 @@ fun SettingsScreen(
         }
     }
 
-    Column(
-        modifier = Modifier.fillMaxSize()
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = MaterialTheme.colorScheme.background
     ) {
-        TopBar(
-            onTerrariumClick = onTerrariumClick
-        )
-
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp)
+            modifier = Modifier.fillMaxSize()
         ) {
+            TopBar(
+                onTerrariumClick = onTerrariumClick
+            )
 
-            // HEADING
             Column(
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(18.dp)
             ) {
-                Text(
-                    text = "Settings",
-                    style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.Bold
-                )
 
-                Text(
-                    text = "Manage your account and application preferences.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = Color.Gray
-                )
-            }
-
-            // ACCOUNT
-            SettingsSection(title = "Account") {
-
-                SettingsAction(
-                    title = "Profile Information",
-                    description = "View and manage your account information",
-                    buttonText = "Manage"
+                // HEADING
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    editedDisplayName = displayName
-                    profileError = null
-                    profileSuccess = null
-                    showProfileDialog = true
-                }
-
-                HorizontalDivider(color = Color.LightGray)
-
-                SettingsAction(
-                    title = "Change Password",
-                    description = "Update your account password",
-                    buttonText = "Change"
-                ) {
-                    currentPassword = ""
-                    newPassword = ""
-                    confirmPassword = ""
-                    passwordError = null
-                    passwordSuccess = null
-                    showPasswordDialog = true
-                }
-
-                HorizontalDivider(color = Color.LightGray)
-
-                SettingsAction(
-                    title = "Sign Out",
-                    description = "Sign out of your account",
-                    buttonText = "Sign Out"
-                ) {
-                    onLogoutClick()
-                }
-            }
-
-            // GENERAL
-            SettingsSection(title = "General") {
-
-                SettingsToggle(
-                    title = "Enable Alerts",
-                    description = "Enable or disable all terrarium alerts",
-                    checked = alertsEnabled,
-                    onCheckedChange = { enabled ->
-                        alertPreferenceError = null
-
-                        sensorRepository.setAlertsEnabled(
-                            enabled = enabled,
-                            onSuccess = {
-                                alertsEnabled = enabled
-                            },
-                            onError = { error ->
-                                alertPreferenceError =
-                                    error.message ?: "Unable to update alert settings."
-                            }
-                        )
-                    }
-                )
-
-                if (!alertPreferenceError.isNullOrBlank()) {
                     Text(
-                        text = alertPreferenceError!!,
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodySmall
+                        text = "Settings",
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+
+                    Text(
+                        text = "Manage your account and application preferences.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
 
-                HorizontalDivider(color = Color.LightGray)
+                // ACCOUNT
+                SettingsSection(title = "Account") {
 
-                SettingsAction(
-                    title = "Application Information",
-                    description = "View application version and information",
-                    buttonText = "View"
-                ) {
-                    onApplicationInfoClick()
+                    SettingsAction(
+                        title = "Profile Information",
+                        description = "View and manage your account information",
+                        buttonText = "Manage"
+                    ) {
+                        editedDisplayName = displayName
+                        profileError = null
+                        profileSuccess = null
+                        showProfileDialog = true
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                    SettingsAction(
+                        title = "Change Password",
+                        description = "Update your account password",
+                        buttonText = "Change"
+                    ) {
+                        currentPassword = ""
+                        newPassword = ""
+                        confirmPassword = ""
+                        passwordError = null
+                        passwordSuccess = null
+                        showPasswordDialog = true
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                    SettingsAction(
+                        title = "Sign Out",
+                        description = "Sign out of your account",
+                        buttonText = "Sign Out"
+                    ) {
+                        onLogoutClick()
+                    }
                 }
-            }
 
-            Spacer(modifier = Modifier.height(8.dp))
+                // APPEARANCE
+                SettingsSection(title = "Appearance") {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Column {
+                            Text(
+                                text = "Theme",
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                text = "Match your phone's dark mode or pick Light/Dark manually",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            ThemeMode.entries.forEach { mode ->
+                                val isSelected = selectedThemeMode == mode
+                                OutlinedButton(
+                                    onClick = { ThemePreferenceStore.update(context, mode) },
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(vertical = 8.dp, horizontal = 6.dp),
+                                    border = BorderStroke(
+                                        width = if (isSelected) 1.5.dp else 1.dp,
+                                        color = if (isSelected) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.outlineVariant
+                                        }
+                                    ),
+                                    colors = ButtonDefaults.outlinedButtonColors(
+                                        containerColor = if (isSelected) {
+                                            LocalAppColors.current.actionButton
+                                        } else {
+                                            MaterialTheme.colorScheme.surface
+                                        },
+                                        contentColor = if (isSelected) {
+                                            Color.White
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        }
+                                    )
+                                ) {
+                                    Text(
+                                        text = mode.label,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // GENERAL
+                SettingsSection(title = "General") {
+
+                    SettingsToggle(
+                        title = "Enable Alerts",
+                        description = "Enable or disable all terrarium alerts",
+                        checked = alertsEnabled,
+                        onCheckedChange = { enabled ->
+                            alertPreferenceError = null
+
+                            sensorRepository.setAlertsEnabled(
+                                enabled = enabled,
+                                onSuccess = {
+                                    alertsEnabled = enabled
+                                },
+                                onError = { error ->
+                                    alertPreferenceError =
+                                        error.message ?: "Unable to update alert settings."
+                                }
+                            )
+                        }
+                    )
+
+                    if (!alertPreferenceError.isNullOrBlank()) {
+                        Text(
+                            text = alertPreferenceError!!,
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                    SettingsAction(
+                        title = "Application Information",
+                        description = "View application version and information",
+                        buttonText = "View"
+                    ) {
+                        onApplicationInfoClick()
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+            }
         }
     }
 
@@ -302,7 +372,7 @@ fun SettingsScreen(
                     if (!profileSuccess.isNullOrBlank()) {
                         Text(
                             text = profileSuccess!!,
-                            color = SettingsGreen,
+                            color = MaterialTheme.colorScheme.primary,
                             style = MaterialTheme.typography.bodySmall
                         )
                     }
@@ -367,7 +437,7 @@ fun SettingsScreen(
                             strokeWidth = 2.dp
                         )
                     } else {
-                        Text("Save", color = SettingsGreen)
+                        Text("Save", color = MaterialTheme.colorScheme.primary)
                     }
                 }
             },
@@ -506,7 +576,7 @@ fun SettingsScreen(
                     if (!passwordSuccess.isNullOrBlank()) {
                         Text(
                             text = passwordSuccess!!,
-                            color = SettingsGreen,
+                            color = MaterialTheme.colorScheme.primary,
                             style = MaterialTheme.typography.bodySmall
                         )
                     }
@@ -597,7 +667,7 @@ fun SettingsScreen(
                             strokeWidth = 2.dp
                         )
                     } else {
-                        Text("Save", color = SettingsGreen)
+                        Text("Save", color = MaterialTheme.colorScheme.primary)
                     }
                 }
             },
@@ -631,7 +701,7 @@ private fun SettingsSection(
         Text(
             text = title,
             style = MaterialTheme.typography.titleLarge,
-            color = SettingsGreen,
+            color = MaterialTheme.colorScheme.primary,
             fontWeight = FontWeight.Bold
         )
 
@@ -639,7 +709,7 @@ private fun SettingsSection(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(12.dp),
             colors = CardDefaults.cardColors(
-                containerColor = SettingsCardColor
+                containerColor = MaterialTheme.colorScheme.surfaceContainer
             )
         ) {
             Column(
@@ -673,13 +743,17 @@ private fun SettingsToggle(
                 text = title,
                 style = MaterialTheme.typography.bodyLarge,
                 fontWeight = FontWeight.Medium,
-                color = if (enabled) Color.DarkGray else Color.Gray
+                color = if (enabled) {
+                    MaterialTheme.colorScheme.onSurface
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                }
             )
 
             Text(
                 text = description,
                 style = MaterialTheme.typography.bodySmall,
-                color = Color.Gray
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
 
@@ -689,7 +763,7 @@ private fun SettingsToggle(
             onCheckedChange = onCheckedChange,
             colors = SwitchDefaults.colors(
                 checkedThumbColor = Color.White,
-                checkedTrackColor = SettingsGreen
+                checkedTrackColor = LocalAppColors.current.actionButton
             )
         )
     }
@@ -721,14 +795,14 @@ private fun SettingsAction(
             Text(
                 text = description,
                 style = MaterialTheme.typography.bodySmall,
-                color = Color.Gray
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
 
         TextButton(onClick = onClick) {
             Text(
                 text = buttonText,
-                color = SettingsGreen
+                color = MaterialTheme.colorScheme.primary
             )
         }
     }

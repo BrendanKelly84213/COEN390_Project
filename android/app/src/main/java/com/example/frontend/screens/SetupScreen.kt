@@ -28,10 +28,7 @@ import com.example.frontend.data.SensorRepository
 import com.example.frontend.data.SupportedSensorModel
 import com.example.frontend.data.Terrarium
 import com.example.frontend.data.TerrariumRepository
-
-
-private val SetupGreen = Color(0xFF2E5939)
-private val SetupCardColor = Color(0xFFF5F7F4)
+import com.example.frontend.ui.theme.LocalAppColors
 
 @Composable
 fun SetupScreen(
@@ -225,274 +222,281 @@ fun SetupScreen(
     // SCREEN
     // ---------------------------------------------------------
 
-    Column(
-        modifier = Modifier.fillMaxSize()
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = MaterialTheme.colorScheme.background
     ) {
-        TopBar(
-            onTerrariumClick = {terrariumId ->
-                onTerrariumClick(terrariumId)}
-        )
-
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            modifier = Modifier.fillMaxSize()
         ) {
-
-            // PAGE TITLE
-
-            Column(
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Text(
-                    text = "Setup",
-                    style = MaterialTheme.typography.headlineMedium
-                )
-
-                Text(
-                    text = "Pair your controller, register wired sensors and devices, and assign or move them between terrariums.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = Color.Gray
-                )
-            }
-
-            // RASPBERRY PI QR PAIRING & CONTROLLERS
-
-            ControllerPairingSection(
-                controllers = controllers,
-                terrariums = terrariums,
-                isLoading = isLoadingControllers,
-                controllerRepository = controllerRepository,
-                onTerrariumClick = onTerrariumClick
+            TopBar(
+                onTerrariumClick = { terrariumId ->
+                    onTerrariumClick(terrariumId)
+                }
             )
 
-            // PHYSICAL CONNECTIONS
-
-            SetupSectionTitle("Physical Connections")
-
-            // -------------------------------------------------
-            // SENSOR INVENTORY
-            // -------------------------------------------------
-
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(
-                    containerColor = SetupCardColor
-                )
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
+
+                // PAGE TITLE
+
                 Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                sensorsExpanded = !sensorsExpanded
-                            },
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                    Text(
+                        text = "Setup",
+                        style = MaterialTheme.typography.headlineMedium
+                    )
+
+                    Text(
+                        text = "Pair your controller, register wired sensors and devices, and assign or move them between terrariums.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                // RASPBERRY PI QR PAIRING & CONTROLLERS
+
+                ControllerPairingSection(
+                    controllers = controllers,
+                    terrariums = terrariums,
+                    isLoading = isLoadingControllers,
+                    controllerRepository = controllerRepository,
+                    onTerrariumClick = onTerrariumClick
+                )
+
+                // PHYSICAL CONNECTIONS
+
+                SetupSectionTitle("Physical Connections")
+
+                // -------------------------------------------------
+                // SENSOR INVENTORY
+                // -------------------------------------------------
+
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainer
+                    )
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Column {
-                            Text(
-                                "Connected Sensors",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = SetupGreen,
-                                fontWeight = FontWeight.Bold
-                            )
-
-                            Text(
-                                "${sensors.size} physical sensors registered",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = Color.Gray
-                            )
-                        }
-
-                        Text(
-                            if (sensorsExpanded) "▲" else "▼",
-                            color = SetupGreen
-                        )
-                    }
-
-                    if (sensorsExpanded) {
-                        HorizontalDivider()
-
-                        Button(
-                            onClick = {
-                                addSensorError = null
-                                showAddSensorDialog = true
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                            enabled = sensors.size < 16 && !isAddingSensor,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = SetupGreen
-                            )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    sensorsExpanded = !sensorsExpanded
+                                },
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("＋ Add Sensor to Controller")
+                            Column {
+                                Text(
+                                    "Connected Sensors",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.Bold
+                                )
+
+                                Text(
+                                    "${sensors.size} physical sensors registered",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+
+                            Text(
+                                if (sensorsExpanded) "▲" else "▼",
+                                color = MaterialTheme.colorScheme.primary
+                            )
                         }
 
-                        Text(
-                            "Register sensors wired to your controller box (unassigned), or add them directly from a terrarium. You can assign, move, or unassign sensors anytime.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color.Gray
-                        )
+                        if (sensorsExpanded) {
+                            HorizontalDivider()
 
-                        HorizontalDivider()
-
-                        when {
-                            isLoadingSensors -> {
-                                CircularProgressIndicator(
-                                    color = SetupGreen
+                            Button(
+                                onClick = {
+                                    addSensorError = null
+                                    showAddSensorDialog = true
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                enabled = sensors.size < 16 && !isAddingSensor,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = LocalAppColors.current.actionButton,
+                                    contentColor = Color.White
                                 )
+                            ) {
+                                Text("＋ Add Sensor to Controller")
                             }
 
-                            sensors.isEmpty() -> {
-                                Text(
-                                    "No physical sensors have been registered.",
-                                    color = Color.Gray
-                                )
-                            }
+                            Text(
+                                "Register sensors wired to your controller box (unassigned), or add them directly from a terrarium. You can assign, move, or unassign sensors anytime.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
 
-                            else -> {
-                                sensors.forEach { sensor ->
-                                    val assignedTerrarium =
-                                        terrariums.firstOrNull {
-                                            it.id == sensor.assignedTerrariumId
-                                        }
+                            HorizontalDivider()
 
-                                    val assignmentName = when {
-                                        sensor.assignedTerrariumId.isBlank() ->
-                                            "Not assigned"
-
-                                        assignedTerrarium != null ->
-                                            assignedTerrarium.name
-
-                                        else ->
-                                            "Terrarium: ${sensor.assignedTerrariumId}"
-                                    }
-
-                                    SensorSetupCard(
-                                        sensor = sensor,
-                                        terrariumName = assignmentName,
-                                        onClick = {
-                                            if (sensor.assignedTerrariumId.isNotBlank()) {
-                                                onSensorClick(
-                                                    sensor.id,
-                                                    sensor.assignedTerrariumId
-                                                )
-                                            }
-                                        },
-                                        onAssignMoveClick = {
-                                            assignmentError = null
-                                            sensorToAssign = sensor
-                                        },
-                                        onDeleteClick = {
-                                            sensorToDelete = sensor
-                                        }
+                            when {
+                                isLoadingSensors -> {
+                                    CircularProgressIndicator(
+                                        color = MaterialTheme.colorScheme.primary
                                     )
+                                }
+
+                                sensors.isEmpty() -> {
+                                    Text(
+                                        "No physical sensors have been registered.",
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+
+                                else -> {
+                                    sensors.forEach { sensor ->
+                                        val assignedTerrarium =
+                                            terrariums.firstOrNull {
+                                                it.id == sensor.assignedTerrariumId
+                                            }
+
+                                        val assignmentName = when {
+                                            sensor.assignedTerrariumId.isBlank() ->
+                                                "Not assigned"
+
+                                            assignedTerrarium != null ->
+                                                assignedTerrarium.name
+
+                                            else ->
+                                                "Terrarium: ${sensor.assignedTerrariumId}"
+                                        }
+
+                                        SensorSetupCard(
+                                            sensor = sensor,
+                                            terrariumName = assignmentName,
+                                            onClick = {
+                                                if (sensor.assignedTerrariumId.isNotBlank()) {
+                                                    onSensorClick(
+                                                        sensor.id,
+                                                        sensor.assignedTerrariumId
+                                                    )
+                                                }
+                                            },
+                                            onAssignMoveClick = {
+                                                assignmentError = null
+                                                sensorToAssign = sensor
+                                            },
+                                            onDeleteClick = {
+                                                sensorToDelete = sensor
+                                            }
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
                 }
-            }
 
-            // -------------------------------------------------
-            // PHYSICAL DEVICE INVENTORY
-            // -------------------------------------------------
+                // -------------------------------------------------
+                // PHYSICAL DEVICE INVENTORY
+                // -------------------------------------------------
 
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(
-                    containerColor = SetupCardColor
-                )
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainer
+                    )
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                devicesExpanded = !devicesExpanded
-                            },
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Column {
-                            Text(
-                                text = "Connected Devices",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = SetupGreen,
-                                fontWeight = FontWeight.Bold
-                            )
-
-                            Text(
-                                text = "Wall Power: ${wallOutlets.size}/4",
-                                color = Color.DarkGray
-                            )
-
-                            Text(
-                                text = "5V / Low Power: ${lowPowerOutlets.size}/4",
-                                color = Color.DarkGray
-                            )
-
-                            Text(
-                                text = "$assignedOutletCount of 8 connections assigned",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = Color.Gray
-                            )
-                        }
-
-                        Text(
-                            if (devicesExpanded) "▲" else "▼",
-                            color = SetupGreen
-                        )
-                    }
-
-                    if (devicesExpanded) {
-                        HorizontalDivider()
-
-                        Button(
-                            onClick = {
-                                addDeviceError = null
-                                showAddDeviceDialog = true
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = SetupGreen
-                            ),
-                            enabled = (wallOutlets.size < 4 || lowPowerOutlets.size < 4) && !isAddingDevice
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    devicesExpanded = !devicesExpanded
+                                },
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("＋ Add Device to Controller")
-                        }
+                            Column {
+                                Text(
+                                    text = "Connected Devices",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.Bold
+                                )
 
-                        Text(
-                            "Register devices wired to the Wall Power or 5V / Low Power ports (unassigned), or add them directly inside a terrarium. Assign, move, or unassign anytime.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color.Gray
-                        )
+                                Text(
+                                    text = "Wall Power: ${wallOutlets.size}/4",
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
 
-                        if (isLoadingOutlets) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(16.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                CircularProgressIndicator(
-                                    color = SetupGreen
+                                Text(
+                                    text = "5V / Low Power: ${lowPowerOutlets.size}/4",
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+
+                                Text(
+                                    text = "$assignedOutletCount of 8 connections assigned",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                        } else if (switchableOutlets.isEmpty()) {
+
                             Text(
-                                "No physical devices have been registered yet.",
-                                color = Color.Gray
+                                if (devicesExpanded) "▲" else "▼",
+                                color = MaterialTheme.colorScheme.primary
                             )
-                        } else {
+                        }
+
+                        if (devicesExpanded) {
+                            HorizontalDivider()
+
+                            Button(
+                                onClick = {
+                                    addDeviceError = null
+                                    showAddDeviceDialog = true
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = LocalAppColors.current.actionButton,
+                                    contentColor = Color.White
+                                ),
+                                enabled = (wallOutlets.size < 4 || lowPowerOutlets.size < 4) && !isAddingDevice
+                            ) {
+                                Text("＋ Add Device to Controller")
+                            }
+
+                            Text(
+                                "Register devices wired to the Wall Power or 5V / Low Power ports (unassigned), or add them directly inside a terrarium. Assign, move, or unassign anytime.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+
+                            if (isLoadingOutlets) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(16.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    CircularProgressIndicator(
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            } else if (switchableOutlets.isEmpty()) {
+                                Text(
+                                    "No physical devices have been registered yet.",
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            } else {
                             switchableOutlets.forEach { outlet ->
                                 SetupOutletCard(
                                     outlet = outlet,
@@ -530,6 +534,7 @@ fun SetupScreen(
                     style = MaterialTheme.typography.bodySmall
                 )
             }
+        }
         }
     }
 
@@ -859,7 +864,7 @@ private fun SetupSectionTitle(title: String) {
     Text(
         title,
         style = MaterialTheme.typography.titleLarge,
-        color = SetupGreen,
+        color = MaterialTheme.colorScheme.primary,
         fontWeight = FontWeight.Bold
     )
 }
@@ -880,7 +885,7 @@ private fun SetupOutletCard(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(10.dp),
         colors = CardDefaults.cardColors(
-            containerColor = Color.White
+            containerColor = MaterialTheme.colorScheme.surface
         )
     ) {
         Column(
@@ -895,7 +900,7 @@ private fun SetupOutletCard(
                 Text(
                     outlet.name.ifBlank { outlet.id },
                     style = MaterialTheme.typography.titleMedium,
-                    color = SetupGreen,
+                    color = MaterialTheme.colorScheme.primary,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier
                         .weight(1f)
@@ -930,19 +935,19 @@ private fun SetupOutletCard(
                     }
                 }",
                 style = MaterialTheme.typography.bodySmall,
-                color = Color.Gray
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
             Text(
                 "Physical Position: (${outlet.physicalColumn}, ${outlet.physicalRow})",
                 style = MaterialTheme.typography.bodySmall,
-                color = Color.Gray
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
             Text(
                 "GPIO: ${outlet.gpio}",
                 style = MaterialTheme.typography.bodySmall,
-                color = Color.Gray
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
             HorizontalDivider()
@@ -955,7 +960,11 @@ private fun SetupOutletCard(
 
                 Text(
                     if (outlet.actualState) "ON" else "OFF",
-                    color = if (outlet.actualState) SetupGreen else Color.Gray,
+                    color = if (outlet.actualState) {
+                        LocalAppColors.current.statusOnText
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
                     fontWeight = FontWeight.Bold
                 )
             }
@@ -968,7 +977,11 @@ private fun SetupOutletCard(
 
                 Text(
                     if (outlet.desiredState) "ON" else "OFF",
-                    color = if (outlet.desiredState) SetupGreen else Color.Gray,
+                    color = if (outlet.desiredState) {
+                        LocalAppColors.current.statusOnText
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
                     fontWeight = FontWeight.Bold
                 )
             }
@@ -985,7 +998,7 @@ private fun SetupOutletCard(
                         "Assigned to: ${terrariumName ?: outlet.assignedTerrariumId} →"
                     },
                     style = MaterialTheme.typography.bodySmall,
-                    color = SetupGreen,
+                    color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier
                         .weight(1f)
                         .clickable(
@@ -1001,13 +1014,13 @@ private fun SetupOutletCard(
                     Icon(
                         imageVector = Icons.Default.SwapHoriz,
                         contentDescription = null,
-                        tint = SetupGreen,
+                        tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(Modifier.width(4.dp))
                     Text(
                         if (outlet.assignedTerrariumId.isBlank()) "Assign" else "Move / Unassign",
-                        color = SetupGreen,
+                        color = MaterialTheme.colorScheme.primary,
                         style = MaterialTheme.typography.labelMedium
                     )
                 }
@@ -1032,7 +1045,7 @@ private fun SensorSetupCard(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(10.dp),
         colors = CardDefaults.cardColors(
-            containerColor = Color.White
+            containerColor = MaterialTheme.colorScheme.surface
         )
     ) {
         Column(
@@ -1047,7 +1060,7 @@ private fun SensorSetupCard(
                 Text(
                     sensor.displayName.ifBlank { sensor.id },
                     style = MaterialTheme.typography.titleMedium,
-                    color = SetupGreen,
+                    color = MaterialTheme.colorScheme.primary,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier
                         .weight(1f)
@@ -1071,7 +1084,7 @@ private fun SensorSetupCard(
             Text(
                 "Sensor ID: ${sensor.id}",
                 style = MaterialTheme.typography.bodySmall,
-                color = Color.Gray
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
             Text("Model: ${sensor.model.ifBlank { "Not specified" }}")
@@ -1082,13 +1095,13 @@ private fun SensorSetupCard(
             Text(
                 "Bus: ${sensor.busId}",
                 style = MaterialTheme.typography.bodySmall,
-                color = Color.Gray
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
             Text(
                 "I²C Address: ${sensor.i2cAddress}",
                 style = MaterialTheme.typography.bodySmall,
-                color = Color.Gray
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
             Row(
@@ -1103,7 +1116,7 @@ private fun SensorSetupCard(
                         "Status: Unassigned"
                     },
                     style = MaterialTheme.typography.labelMedium,
-                    color = SetupGreen,
+                    color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier
                         .weight(1f)
                         .clickable(
@@ -1119,13 +1132,13 @@ private fun SensorSetupCard(
                     Icon(
                         imageVector = Icons.Default.SwapHoriz,
                         contentDescription = null,
-                        tint = SetupGreen,
+                        tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(Modifier.width(4.dp))
                     Text(
                         if (sensor.assignedTerrariumId.isBlank()) "Assign" else "Move / Unassign",
-                        color = SetupGreen,
+                        color = MaterialTheme.colorScheme.primary,
                         style = MaterialTheme.typography.labelMedium
                     )
                 }
