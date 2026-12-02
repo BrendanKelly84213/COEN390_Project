@@ -119,19 +119,25 @@ fun LivestreamPlayer(
 
     val prepareStream: () -> Unit = remember(exoPlayer, httpDataSourceFactory, hlsUrl) {
         {
-            errorMessage = null
-            isBuffering = true
-            isManuallyPaused = false
-            val mediaItem = MediaItem.Builder()
-                .setUri(hlsUrl)
-                .setMimeType(MimeTypes.APPLICATION_M3U8)
-                .build()
-            val mediaSource = HlsMediaSource.Factory(httpDataSourceFactory)
-                .setAllowChunklessPreparation(true)
-                .createMediaSource(mediaItem)
-            exoPlayer.setMediaSource(mediaSource)
-            exoPlayer.prepare()
-            exoPlayer.playWhenReady = true
+            if (hlsUrl.isBlank()) {
+                isBuffering = false
+                isPlaying = false
+                errorMessage = "No livestream URL configured."
+            } else {
+                errorMessage = null
+                isBuffering = true
+                isManuallyPaused = false
+                val mediaItem = MediaItem.Builder()
+                    .setUri(hlsUrl)
+                    .setMimeType(MimeTypes.APPLICATION_M3U8)
+                    .build()
+                val mediaSource = HlsMediaSource.Factory(httpDataSourceFactory)
+                    .setAllowChunklessPreparation(true)
+                    .createMediaSource(mediaItem)
+                exoPlayer.setMediaSource(mediaSource)
+                exoPlayer.prepare()
+                exoPlayer.playWhenReady = true
+            }
         }
     }
 
